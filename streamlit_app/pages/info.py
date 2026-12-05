@@ -49,9 +49,19 @@ data worden in windroos pas opgenomen vanaf wind_max 3 km/h en dit voor beide ro
 st.subheader("Kalibraties")
 st.caption(
     "Log van sensorkalibraties, handmatig bijgehouden in het 'Kalibraties'-tabblad "
-    "van de Google Sheet (Datum, Kolom, Offset of Factor, Notitie). Per kolom wordt "
+    "van de Google Sheet (Datum, Kolom, Offset of Factor, Notitie), aangevuld met "
+    "kalibraties die in de code zijn vastgelegd (zie hieronder). Per kolom wordt "
     "ofwel Offset (optelling) ofwel Factor (vermenigvuldiging) gebruikt, nooit beide."
 )
+st.markdown("""
+**Barometer (luchtdruk)**
+- Correctie: **+4,5 hPa** totaal op de gemeten luchtdruk (`bmp_pressure_avg`), geldig **vanaf 5 december 2026**.
+- Opbouw: de bestaande kalibratie van **+4,1 hPa** (sheet, geldig vanaf 2 juni 2026) + een extra **+0,4 hPa** vanaf 5 december 2026. Data van vóór 5 december blijven dus op +4,1 hPa.
+- De sensor meet in Pa, de offset staat in hPa en wordt intern ×100 omgerekend. De correctie wordt toegepast vóór alle grafieken en berekeningen (`apply_calibration_offsets` in `utils.py`).
+- Een nieuwe kalibratie van een kolom **vervangt** de vorige (ze telt er niet bij). Een nieuwe rij in de sheet moet dus het nieuwe **totaal** bevatten, bv. 4,6 voor nog eens +0,1 hPa.
+- Deze correctie staat in de code (`BUILTIN_CALIBRATIONS` in `utils.py`) omdat de app niet naar de sheet kan schrijven, en staat daarom ook in de tabel hieronder. Een sheet-rij met dezelfde datum heeft voorrang.
+- `bmp_pressure_min` en `bmp_pressure_max` hebben (nog) geen correctie.
+""")
 calibration_log = utils.get_calibration_log()
 if calibration_log.empty:
     st.caption("Nog geen kalibraties gelogd.")

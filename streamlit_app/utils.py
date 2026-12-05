@@ -605,9 +605,9 @@ def apply_calibration_offsets(df):
         if col not in df.columns:
             continue
         col_log = log[log['Kolom'] == col]
-        offset_log = col_log[col_log['Datum'].notna() & col_log['Offset'].notna()].sort_values('Datum')
+        offset_log = col_log[col_log['Datum'].notna() & col_log['Offset'].notna()].sort_values('Datum', kind='stable')
         factor_log = (
-            col_log[col_log['Datum'].notna() & col_log['Factor'].notna()].sort_values('Datum')
+            col_log[col_log['Datum'].notna() & col_log['Factor'].notna()].sort_values('Datum', kind='stable')
             if has_factor_col else col_log.iloc[0:0]
         )
 
@@ -743,6 +743,26 @@ def get_forecast_df():
     return df
 
 
+# Calibrations kept in code (the app can't write to the Kalibraties sheet),
+# merged into the sheet log by get_calibration_log() and so shown on the Info
+# page too. Same semantics as sheet rows: Offset in display units (hPa for
+# pressure), valid from Datum onward, and it REPLACES the previous entry for
+# that column (not cumulative) - so Offset here is the new TOTAL.
+BUILTIN_CALIBRATIONS = [
+    {'Datum': '2026-12-05', 'Kolom': 'bmp_pressure_avg', 'Offset': 4.5,
+     'Notitie': 'barometer: +0,4 hPa extra bovenop 4,1 hPa van 2026-06-02 (totaal 4,5 hPa) - vastgelegd in code'},
+]
+
+
+def _with_builtin_calibrations(sheet_log):
+    """Sheet log + BUILTIN_CALIBRATIONS. Built-in rows come first so that on
+    an identical Datum the sheet row wins (stable sort in apply_calibration_offsets)."""
+    builtin = pd.DataFrame(BUILTIN_CALIBRATIONS)
+    builtin['Datum'] = pd.to_datetime(builtin['Datum'])
+    log = pd.concat([builtin, sheet_log], ignore_index=True)
+    return log.sort_values('Datum', kind='stable', na_position='last').reset_index(drop=True)
+
+
 @st.cache_data(ttl=5 * 60)
 def get_calibration_log(sheet_id="1yW0NiWeuWjEp08eymjFQ62CqKhSegNa_FXcgl68Kf4Q", sheet_name="Kalibraties"):
     """
@@ -764,17 +784,17 @@ def get_calibration_log(sheet_id="1yW0NiWeuWjEp08eymjFQ62CqKhSegNa_FXcgl68Kf4Q",
     try:
         df = pd.read_csv(url)
     except Exception:
-        return pd.DataFrame(columns=expected_cols)
+        return _with_builtin_calibrations(pd.DataFrame(columns=expected_cols))
     # If the named tab doesn't exist, Google's gviz endpoint silently falls
     # back to the first sheet instead of erroring - detect that by checking
     # the expected columns are actually present, rather than trusting the
     # request "succeeded".
     if not set(expected_cols).issubset(df.columns):
-        return pd.DataFrame(columns=expected_cols)
+        return _with_builtin_calibrations(pd.DataFrame(columns=expected_cols))
     df['Datum'] = pd.to_datetime(df['Datum'], errors='coerce')
     if 'Factor' in df.columns:
         df['Factor'] = pd.to_numeric(df['Factor'], errors='coerce')
-    return df
+    return _with_builtin_calibrations(df)
 
 
 @st.cache_data(ttl=3 * 60)
