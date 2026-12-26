@@ -116,3 +116,75 @@ with st.expander("Cijfers"):
     table = monthly.set_index('month')[series].T
     table.columns.name = None
     st.dataframe(table.style.format('{:.1f}'), use_container_width=True)
+
+# #--------------------- temperatuur per dag -----------------------------
+st.subheader("Temperatuur per dag")
+
+columns = {
+    'Gemiddelde': 'sht_temperature_avg',
+    'Max': 'sht_temperature_avg_daymax',
+    'Min': 'sht_temperature_avg_daymin',
+}
+checks = st.columns([1, 1, 1, 3])
+shown = []
+for column, name in zip(checks, columns):
+    with column:
+        if st.checkbox(name, value=True, key=f"jaaroverzicht_dag_{name}"):
+            shown.append(name)
+
+if not shown:
+    st.info("Vink minstens één reeks aan.")
+    st.stop()
+
+# Every calendar day between first and last: a missing day stays a gap in the line.
+# Noon without time zone, so the browser never shifts it to another day.
+daily = days.set_index(days['received_at'].dt.tz_convert(tz).dt.tz_localize(None).dt.normalize())
+daily = daily[list(columns.values())].set_axis(list(columns), axis=1)
+daily = daily.reindex(pd.date_range(daily.index.min(), daily.index.max(), freq='D'))
+daily.index += pd.Timedelta(hours=12)
+daily = daily.rename_axis('dag').reset_index()
+# Line piece number: goes up at each missing day, so no line across a gap
+missing = daily[list(columns)].isna().all(axis=1)
+daily = daily.assign(stuk=missing.cumsum())[~missing]
+
+daily_melted = daily.melt(id_vars=['dag', 'stuk'], value_vars=shown, var_name='Variable', value_name='Value')
+
+month_names = '[' + ','.join(f"'{m}'" for m in MONTHS) + ']'
+day_x = alt.X(
+    'dag:T', title=None,
+    scale=alt.Scale(domain=[alt.DateTime(year=year, month=1, date=1),
+                            alt.DateTime(year=year, month=12, date=31, hours=23)]),
+    axis=alt.Axis(tickCount='month', labelExpr=f"{month_names}[month(datum.value)]"),
+)
+
+day_colors = {'Max': '#16A34A', 'Gemiddelde': '#2563EB', 'Min': '#DC2626'}
+day_base = alt.Chart(daily_melted).encode(
+    x=day_x,
+    y=alt.Y('Value:Q', title='°C'),
+    color=alt.Color('Variable:N', title=None, legend=alt.Legend(orient='bottom'),
+                    scale=alt.Scale(domain=shown, range=[day_colors[name] for name in shown])),
+)
+
+near_day = alt.selection_point(on='mouseover', nearest=True, fields=['dag'],
+                               encodings=['x'], empty=False)
+
+day_selectors = alt.Chart(daily).mark_rule().encode(
+    x=day_x,
+    opacity=alt.value(0),
+    tooltip=[alt.Tooltip('dag:T', title='Datum', format='%d/%m/%Y')]
+            + [alt.Tooltip(f'{name}:Q', format='.1f') for name in shown],
+).add_params(near_day)
+
+day_rules = alt.Chart(daily_melted).mark_rule(color='#A1A6B4', strokeDash=[4, 4]).encode(
+    x=day_x,
+).transform_filter(near_day)
+
+day_points = day_base.mark_point(size=40, filled=True).encode(
+    opacity=alt.condition(near_day, alt.value(1), alt.value(0))
+)
+
+day_chart = alt.layer(
+    day_base.mark_line(strokeWidth=1.5).encode(detail='stuk:N'), day_selectors, day_rules, day_points
+).properties(width='container', height=350)
+st.altair_chart(day_chart, use_container_width=True)
+st.caption("Per dag: het gemiddelde, de hoogste en de laagste meting.")
