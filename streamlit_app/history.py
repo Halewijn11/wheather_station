@@ -3,6 +3,7 @@ Old data next to the live Google Sheet. Pure pandas (no streamlit) so the
 scripts in tools/ can use it too.
 
 history.parquet              full detail, all years   private
+                             (sheet rows copied in at each full sheet download)
 sheet_backup.parquet         raw sheet rows           private
 data/recent_history.parquet  detail, last 365 days    on GitHub
 data/daily_history.parquet   one row per day          on GitHub
@@ -97,6 +98,27 @@ def merge_into_backup(raw_sheet_df, path=BACKUP_PATH):
     both = both[~key.duplicated(keep='last')]
     both = both.iloc[np.argsort(parse_times(both['received_at']).values, kind='stable')]
     write(both.reset_index(drop=True), path)
+    return len(both) - len(old)
+
+
+def sync_full_history(live, path=FULL_PATH):
+    """
+    Keep the full archive complete: everything from the first row of `live`
+    (tidied sheet backup, so calibrated) on is replaced by `live`. Older rows
+    stay. Returns the number of rows added.
+    """
+    old = read(path)
+    if old.empty or live.empty:  # no archive on this machine: nothing to complete
+        return 0
+    new = live.reindex(columns=old.columns)
+    new = new[new['received_at'].notna()].copy()
+    new['received_at'] = new['received_at'].dt.tz_convert(timezone.utc).astype(old['received_at'].dtype)
+    for col in old.columns.drop('received_at'):
+        new[col] = pd.to_numeric(new[col], errors='coerce').astype(old[col].dtype)
+    new = new.sort_values('received_at', kind='stable')
+    both = pd.concat([old[old['received_at'] < new['received_at'].iloc[0]], new], ignore_index=True)
+    if not both.equals(old):
+        write(both, path)
     return len(both) - len(old)
 
 

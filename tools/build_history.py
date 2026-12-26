@@ -101,14 +101,16 @@ def main(compact_path, tab_path):
         d['received_at'] = d['received_at'].dt.tz_convert(timezone.utc)
         d = pd.concat([d, later], ignore_index=True)
 
-    recent = d[d['received_at'] >= pd.Timestamp.now(tz='UTC') - pd.Timedelta(days=365)]
+    # Sheet rows (utils copies them into the full archive) stay out of the files on GitHub.
+    archive = d[d['received_at'] < pd.Timestamp(LIVE_START).tz_localize(history.TZ)]
+    recent = archive[archive['received_at'] >= pd.Timestamp.now(tz='UTC') - pd.Timedelta(days=365)]
     history.write(d, history.FULL_PATH)
     history.write(recent, history.RECENT_PATH)
     # Old archive days are rebuilt from scratch; days cleaned out of the sheet stay.
     days = history.read(history.DAILY_PATH)
     if not days.empty:
         history.write(days[history.local_dates(days['received_at']) >= LIVE_START], history.DAILY_PATH)
-    history.upsert_daily(history.daily_summary(d))
+    history.upsert_daily(history.daily_summary(archive))
 
     print(f'rows: {len(compact)} (2011-2013) + {len(tab)} (2014-) -> {len(d)} unique')
     print(f"range: {d['received_at'].min()} .. {d['received_at'].max()}")

@@ -204,10 +204,15 @@ def _pruned_rows(first_live):
     old = backup[history.parse_times(backup['received_at']) < first_live]
     if old.empty:
         return old
+    return _tidy_backup(old)
+
+
+def _tidy_backup(rows):
+    """Backup rows the way the app shows them (calibrated)."""
     curve = pd.read_csv(os.path.join(os.path.dirname(__file__), 'assets', 'LiPo_smooth_discharge_curve.csv'))
-    old = tidy_google_sheet_df(old, curve)
-    old['interval_min'] = 5
-    return old
+    rows = tidy_google_sheet_df(rows, curve)
+    rows['interval_min'] = 5
+    return rows
 
 
 @st.cache_resource(max_entries=2, show_spinner="Archief laden...")
@@ -222,6 +227,8 @@ def _history_rows(stamp, first_live):
     if full:
         pruned = _pruned_rows(first_live)
         if not pruned.empty:
+            # The archive holds these sheet rows too (sync_full_history): take them once.
+            detail = detail[detail['received_at'] < pruned['received_at'].min()]
             detail = pd.concat([detail, pruned], ignore_index=True)
     daily = _daily_history(stamp)
     if not detail.empty:
@@ -894,6 +901,8 @@ def _fetch_raw_sheet():
         if history.has_full_history():  # only on the PC that holds the archive
             try:
                 print(f"sheet backup: {history.merge_into_backup(df)} new rows")
+                added = history.sync_full_history(_tidy_backup(history.read(history.BACKUP_PATH)))
+                print(f"history.parquet: {added} new rows")
             except Exception as e:
                 print(f"sheet backup FAILED: {e}")
                 st.warning(f"Back-up van de Google Sheet is mislukt: {e}")
