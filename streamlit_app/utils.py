@@ -1220,6 +1220,33 @@ def get_sunrise_sunset(latitude=50.924503, longitude=4.112950):
     return sunrise_str, sunset_str
 
 
+@st.cache_data
+def sun_times_year(year, latitude=50.924503, longitude=4.112950):
+    """
+    One row per day of `year`: sunrise/sunset in Belgian clock time, as decimal
+    hours (for plotting) and text, plus day length. 'dag' is noon without time
+    zone, so the browser never shifts it to another day.
+    """
+    city = LocationInfo(name="Affligem", region="Belgium", timezone="Europe/Brussels",
+                        latitude=latitude, longitude=longitude)
+    rows = []
+    day = date(year, 1, 1)
+    while day.year == year:
+        s = sun(city.observer, date=day, tzinfo=city.timezone)
+        up, down = s['sunrise'], s['sunset']
+        minutes = round((down - up).total_seconds() / 60)
+        rows.append({
+            'dag': pd.Timestamp(year, day.month, day.day, 12),
+            'Opkomst': up.hour + up.minute / 60 + up.second / 3600,
+            'Ondergang': down.hour + down.minute / 60 + down.second / 3600,
+            'opkomst_tekst': up.strftime('%H:%M'),
+            'ondergang_tekst': down.strftime('%H:%M'),
+            'daglengte': f"{minutes // 60}u {minutes % 60:02d}m",
+        })
+        day += timedelta(days=1)
+    return pd.DataFrame(rows)
+
+
 def get_moonrise_moonset(latitude=50.924503, longitude=4.112950):
     """
     Moonrise/moonset for today at the given location, formatted as HH:MM.

@@ -96,6 +96,58 @@ else:
     if daily_present['is_partial'].any():
         st.caption("Vandaag is nog niet volledig; de staaf toont de instraling tot nu toe.")
 
+st.subheader(f"Zonsopkomst en -ondergang {selected_year}")
+
+sun_days = utils.sun_times_year(int(selected_year))
+sun_melted = sun_days.melt(id_vars=['dag'], value_vars=['Opkomst', 'Ondergang'],
+                           var_name='Variable', value_name='Value')
+
+month_names = "['jan','feb','mrt','apr','mei','jun','jul','aug','sep','okt','nov','dec']"
+sun_x = alt.X('dag:T', title=None,
+              # From midnight 1 Jan, else the 'jan' label falls outside the axis
+              scale=alt.Scale(domain=[alt.DateTime(year=int(selected_year), month=1, date=1),
+                                      alt.DateTime(year=int(selected_year), month=12, date=31, hours=23)]),
+              axis=alt.Axis(tickCount='month', labelExpr=f"{month_names}[month(datum.value)]"))
+
+sun_base = alt.Chart(sun_melted).encode(
+    x=sun_x,
+    y=alt.Y('Value:Q', title='Uur', scale=alt.Scale(domain=[4, 23]),
+            axis=alt.Axis(values=list(range(4, 24, 2)),
+                          labelExpr="(datum.value < 10 ? '0' : '') + datum.value + ':00'")),
+    color=alt.Color('Variable:N', title=None, legend=alt.Legend(orient='bottom'),
+                    scale=alt.Scale(domain=['Opkomst', 'Ondergang'], range=['#F59E0B', '#2563EB'])),
+)
+
+sun_near = alt.selection_point(on='mouseover', nearest=True, fields=['dag'],
+                               encodings=['x'], empty=False)
+
+sun_selectors = alt.Chart(sun_days).mark_rule().encode(
+    x=sun_x,
+    opacity=alt.value(0),
+    tooltip=[
+        alt.Tooltip('dag:T', title='Datum', format='%d/%m/%Y'),
+        alt.Tooltip('opkomst_tekst:N', title='Opkomst'),
+        alt.Tooltip('ondergang_tekst:N', title='Ondergang'),
+        alt.Tooltip('daglengte:N', title='Daglengte'),
+    ],
+).add_params(sun_near)
+
+sun_rules = alt.Chart(sun_melted).mark_rule(color='#A1A6B4', strokeDash=[4, 4]).encode(
+    x=sun_x,
+).transform_filter(sun_near)
+
+sun_points = sun_base.mark_point(size=50, filled=True).encode(
+    opacity=alt.condition(sun_near, alt.value(1), alt.value(0))
+)
+
+st.altair_chart(
+    alt.layer(sun_base.mark_line(strokeWidth=2), sun_selectors, sun_rules, sun_points)
+    .properties(width='container', height=350),
+    use_container_width=True,
+)
+st.caption("Berekend voor Affligem, in Belgische kloktijd. De sprongen eind maart en eind oktober "
+           "zijn het zomer- en winteruur.")
+
 st.subheader("Zon per maand")
 
 light_col = 'light_intensity_avg'
