@@ -58,19 +58,27 @@ SPECIFIC_MONTH_MONTH_KEY = "specific_month_month"
 SPECIFIC_DAY_KEY = "specific_day_date"
 
 
+def _sticky_widget(widget, label, store_key, **kwargs):
+    """
+    Widget whose pick lives in st.session_state[store_key], shared across pages.
+    Never pass index/value: a default that follows the pick gives the widget a
+    new identity on the next run, which drops the pick (had to select twice).
+    Caller sets store_key before the first call.
+    """
+    widget_key = f"_widget_{store_key}"
+    st.session_state[widget_key] = st.session_state[store_key]
+
+    def save():
+        st.session_state[store_key] = st.session_state[widget_key]
+
+    return widget(label, key=widget_key, on_change=save, **kwargs)
+
+
 def get_shared_time_range_selection(label="Select Time Range:", df=None):
-    # Persist one stable value in session state and rehydrate the widget from it.
-    # This avoids page-switch widget cleanup resetting the selected option.
-    if TIME_RANGE_STATE_KEY not in st.session_state or st.session_state[TIME_RANGE_STATE_KEY] not in TIME_OPTIONS:
+    if st.session_state.get(TIME_RANGE_STATE_KEY) not in TIME_OPTIONS:
         st.session_state[TIME_RANGE_STATE_KEY] = DEFAULT_TIME_RANGE
 
-    selected = st.selectbox(
-        label,
-        options=TIME_OPTIONS,
-        index=TIME_OPTIONS.index(st.session_state[TIME_RANGE_STATE_KEY]),
-    )
-
-    st.session_state[TIME_RANGE_STATE_KEY] = selected
+    selected = _sticky_widget(st.selectbox, label, TIME_RANGE_STATE_KEY, options=TIME_OPTIONS)
 
     if selected == CUSTOM_RANGE_LABEL:
         _render_custom_range_pickers()
@@ -88,11 +96,9 @@ def _render_specific_day_picker():
     tz = pytz.timezone('Europe/Brussels')
     today_local = datetime.now(tz).date()
 
-    default_day = st.session_state.get(SPECIFIC_DAY_KEY, today_local)
-    selected_day = st.date_input("Day", value=default_day, max_value=today_local,
-                                 min_value=first_history_date())
-
-    st.session_state[SPECIFIC_DAY_KEY] = selected_day
+    st.session_state.setdefault(SPECIFIC_DAY_KEY, today_local)
+    _sticky_widget(st.date_input, "Day", SPECIFIC_DAY_KEY, max_value=today_local,
+                   min_value=first_history_date())
 
 
 def _render_specific_month_pickers(df):
@@ -107,23 +113,17 @@ def _render_specific_month_pickers(df):
     if not years:
         years = [now_local.year]
 
-    default_year = st.session_state.get(SPECIFIC_MONTH_YEAR_KEY, now_local.year)
-    if default_year not in years:
-        default_year = years[-1]
-    default_month = st.session_state.get(SPECIFIC_MONTH_MONTH_KEY, now_local.month)
+    if st.session_state.get(SPECIFIC_MONTH_YEAR_KEY, now_local.year) not in years:
+        st.session_state[SPECIFIC_MONTH_YEAR_KEY] = years[-1]
+    st.session_state.setdefault(SPECIFIC_MONTH_YEAR_KEY, now_local.year)
+    st.session_state.setdefault(SPECIFIC_MONTH_MONTH_KEY, now_local.month)
 
     year_col, month_col = st.columns(2)
     with year_col:
-        selected_year = st.selectbox("Year", years, index=years.index(default_year))
+        _sticky_widget(st.selectbox, "Year", SPECIFIC_MONTH_YEAR_KEY, options=years)
     with month_col:
-        selected_month = st.selectbox(
-            "Month", list(range(1, 13)),
-            format_func=lambda m: calendar.month_name[m],
-            index=default_month - 1,
-        )
-
-    st.session_state[SPECIFIC_MONTH_YEAR_KEY] = selected_year
-    st.session_state[SPECIFIC_MONTH_MONTH_KEY] = selected_month
+        _sticky_widget(st.selectbox, "Month", SPECIFIC_MONTH_MONTH_KEY, options=list(range(1, 13)),
+                       format_func=lambda m: calendar.month_name[m])
 
 
 def _render_custom_range_pickers():
@@ -139,18 +139,21 @@ def _render_custom_range_pickers():
     if CUSTOM_RANGE_TO_KEY not in st.session_state:
         st.session_state[CUSTOM_RANGE_TO_KEY] = now_local
 
-    default_from = st.session_state[CUSTOM_RANGE_FROM_KEY]
-    default_to = st.session_state[CUSTOM_RANGE_TO_KEY]
+    # One stored value per picker, see _sticky_widget
+    for side, key in (("from", CUSTOM_RANGE_FROM_KEY), ("to", CUSTOM_RANGE_TO_KEY)):
+        st.session_state.setdefault(f"custom_{side}_date", st.session_state[key].date())
+        st.session_state.setdefault(f"custom_{side}_time",
+                                    st.session_state[key].time().replace(second=0, microsecond=0))
 
     from_col, to_col = st.columns(2)
     with from_col:
-        from_date = st.date_input("From date", value=default_from.date(), max_value=today_local,
-                                  min_value=first_history_date())
-        from_time = st.time_input("From time", value=default_from.time())
+        from_date = _sticky_widget(st.date_input, "From date", "custom_from_date",
+                                   max_value=today_local, min_value=first_history_date())
+        from_time = _sticky_widget(st.time_input, "From time", "custom_from_time")
     with to_col:
-        to_date = st.date_input("To date", value=default_to.date(), max_value=today_local,
-                                min_value=first_history_date())
-        to_time = st.time_input("To time", value=default_to.time())
+        to_date = _sticky_widget(st.date_input, "To date", "custom_to_date",
+                                 max_value=today_local, min_value=first_history_date())
+        to_time = _sticky_widget(st.time_input, "To time", "custom_to_time")
 
     from_dt_local = tz.localize(datetime.combine(from_date, from_time))
     to_dt_local = tz.localize(datetime.combine(to_date, to_time))
