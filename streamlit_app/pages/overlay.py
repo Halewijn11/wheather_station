@@ -21,7 +21,9 @@ st.caption("Alle grafieken over elkaar, elke reeks genormaliseerd naar 0-100% va
 
 selected_label = utils.get_shared_time_range_selection("Select Time Range:", df=df)
 
-filtered_df = utils.filter_by_recency(df, window_label=selected_label, mode='last_session')
+filtered_df = utils.filter_by_recency(utils.data_for_selection(df, selected_label),
+                                      window_label=selected_label, mode='last_session')
+utils.show_daily_only_note(filtered_df)
 time_window_df = utils.resample_data(filtered_df, sum_cols=['rain_mm'])
 
 if not time_window_df.empty and 'bmp_pressure_avg' in time_window_df.columns:

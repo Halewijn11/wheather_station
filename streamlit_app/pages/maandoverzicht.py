@@ -31,7 +31,7 @@ st.caption(
 tz = pytz.timezone('Europe/Brussels')
 now_local = datetime.now(tz)
 
-sensor_years = sorted(df['received_at'].dt.tz_convert(tz).dt.year.unique().tolist()) if not df.empty else []
+sensor_years = utils.available_years(df)
 
 # #--------------------- temperatuur per dag -----------------------------
 st.subheader("Temperatuur per dag")
@@ -51,7 +51,11 @@ else:
             key="maandoverzicht_temp_month",
         )
 
-    daily_temp = utils.compute_daily_temperature_stats(df, selected_year, selected_month)
+    # From here on: live + old rows of the chosen month only.
+    month_data = utils.with_history_month(df, selected_year, selected_month)
+    utils.show_daily_only_note(month_data)
+
+    daily_temp = utils.compute_daily_temperature_stats(month_data, selected_year, selected_month)
     daily_temp_present = daily_temp[daily_temp['has_data']].copy()
 
     if daily_temp_present.empty:
@@ -113,11 +117,13 @@ else:
     # #--------------------- overzichtstabel -----------------------------
     st.subheader(f"Overzicht {calendar.month_name[selected_month]} {selected_year}")
 
-    pressure_df = df.copy()
+    pressure_df = month_data.copy()
     if not pressure_df.empty:
-        pressure_df["bmp_pressure_avg"] = pressure_df["bmp_pressure_avg"] / 100
+        for col in pressure_df.columns:
+            if col.startswith("bmp_pressure_avg"):
+                pressure_df[col] = pressure_df[col] / 100
 
-    dew_point_df = df.copy()
+    dew_point_df = month_data.copy()
     if not dew_point_df.empty:
         dew_point_df["dew_point_avg"] = utils.compute_dew_point_series(
             dew_point_df["sht_temperature_avg"], dew_point_df["sht_humidity_avg"]
@@ -125,13 +131,13 @@ else:
 
     # (label, source df, column, unit, show_gem, show_min, mean_min_threshold)
     rows_config = [
-        ("Temperatuur", df, "sht_temperature_avg", "°C", True, True, None),
+        ("Temperatuur", month_data, "sht_temperature_avg", "°C", True, True, None),
         ("Dauwpunt", dew_point_df, "dew_point_avg", "°C", True, True, None),
-        ("Luchtvochtigheid", df, "sht_humidity_avg", "%", True, True, None),
+        ("Luchtvochtigheid", month_data, "sht_humidity_avg", "%", True, True, None),
         ("Luchtdruk", pressure_df, "bmp_pressure_avg", "hPa", True, True, None),
-        ("Zon", df, "light_intensity_avg", "W/m²", True, False, 1),
-        ("Wind", df, "wind_speed_kmh_avg", "km/h", True, False, None),
-        ("Windstoot", df, "wind_speed_kmh_max", "km/h", False, False, None),
+        ("Zon", month_data, "light_intensity_avg", "W/m²", True, False, 1),
+        ("Wind", month_data, "wind_speed_kmh_avg", "km/h", True, False, None),
+        ("Windstoot", month_data, "wind_speed_kmh_max", "km/h", False, False, None),
     ]
 
     table_rows = []
@@ -152,7 +158,7 @@ else:
         }
         table_rows.append(row)
 
-    daily_rain = utils.compute_daily_rain(df, selected_year, selected_month)
+    daily_rain = utils.compute_daily_rain(month_data, selected_year, selected_month)
     table_rows.append({
         "Sensor": "Neerslag totaal",
         "Gem": f"{daily_rain['rain_mm'].sum():.1f} mm",
@@ -171,11 +177,9 @@ else:
 
     # #--------------------- windroos -----------------------------
     st.subheader("Windroos")
-    month_mask = (
-        (df['received_at'].dt.tz_convert(tz).dt.year == selected_year)
-        & (df['received_at'].dt.tz_convert(tz).dt.month == selected_month)
-    )
-    month_df = df[month_mask]
+    month_df = month_data
+    if 'is_daily' in month_df.columns:  # a daily maximum says nothing about a wind rose
+        month_df = month_df[~month_df['is_daily'].eq(True)]
 
     wind_rose_df = utils.build_wind_rose_data(
         month_df, direction_col='wind_direction', speed_col='wind_speed_kmh_max', min_gate_speed=3.0

@@ -96,7 +96,10 @@ if show_forecast:
     forecast_df = utils.get_forecast_df()
 
 # Filter by the label defined in our config
-filtered_df = utils.filter_by_recency(df, window_label=selected_label, mode=time_window_filtering_mode)
+# Old periods need the archive on top of the live data; `df` itself stays live.
+view_df = utils.data_for_selection(df, selected_label)
+filtered_df = utils.filter_by_recency(view_df, window_label=selected_label, mode=time_window_filtering_mode)
+utils.show_daily_only_note(filtered_df)
 
 # 3. Apply the resolution defined in our config
 time_window_df = utils.resample_data(
@@ -353,8 +356,8 @@ else:
         # labeled with the max value just above it. Sourced from filtered_df
         # (raw, unresampled data) so it isn't smoothed down by resampling on
         # longer time windows.
-        light_max_idx = filtered_df[light_max_col].idxmax() if not filtered_df.empty else None
-        light_max_peak = filtered_df[light_max_col].max() if not filtered_df.empty else None
+        light_max_idx = filtered_df[light_max_col].idxmax() if filtered_df[light_max_col].notna().any() else None
+        light_max_peak = filtered_df[light_max_col].max() if light_max_idx is not None else None
         light_max_line = None
         light_max_label = None
         if pd.notna(light_max_peak):
@@ -578,7 +581,7 @@ if filtered_df.empty:
     st.warning("No data for Wind")
 else:
     _wind_buckets = utils.build_wind_bucket_data(
-        df, filtered_df['received_at'].min(), filtered_df['received_at'].max())
+        view_df, filtered_df['received_at'].min(), filtered_df['received_at'].max())
     st.subheader("Wind")
     if _wind_buckets.empty or not _wind_buckets[['wind', 'gust']].notna().any().any():
         st.info("Nog geen volledige periode met data in deze tijdsspanne.")

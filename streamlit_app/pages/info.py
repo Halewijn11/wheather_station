@@ -28,7 +28,10 @@ Welke resolutie in grafiek wordt getoond hangt af van de span van de geselecteer
 - Span ≤ 48u → raw data (geen resampling, elke meting apart)
 - 48u < span ≤ 7d → resample naar 30min-interval
 - 7d < span ≤ 30d → resample naar 1u-interval
-- span > 30d → resample naar 3u-interval
+- 30d < span ≤ 120d → resample naar 3u-interval
+- 120d < span ≤ 3 jaar → resample naar 1 dag
+- span > 3 jaar → resample naar 1 week
+- Vanaf 1 dag per punt tonen de max-reeksen het hoogste (niet het gemiddelde) van de periode
 
 Hoe een datapunt in een grafiek berekend wordt:
 - De meeste kolommen (temperatuur, druk, licht, windsnelheid, ...) worden **gemiddeld** (mean) over alle metingen in het archiefinterval.
@@ -39,6 +42,27 @@ Hoe een datapunt in een grafiek berekend wordt:
 - TOA : Spencer (1971)-benaderingen voor declinatie/excentriciteit
 - Heat Index (Grafieken-tab) : NWS-formule (Steadman 1979, Rothfusz-regressie 1990, herzien door NOAA in 1998), berekend uit sht_temperature_avg + sht_humidity_avg. Onder ~26.7°C wordt de eenvoudige middelingsformule gebruikt i.p.v. de volledige regressie (niet betekenisvol/geldig bij lagere temperaturen); erboven de volledige regressie met de officiële correctietermen voor lage (<13%) en hoge (>85%) vochtigheid. Berekening gebeurt intern in °F, weergave in °C.
 - Dauwpunt wordt bereken met de formule van Magnus-Tetens.
+""")
+
+st.subheader("Oude data (Davis-archief, aug 2011 - mei 2026)")
+st.markdown("""
+| | op de PC | online |
+|---|---|---|
+| Detail (elke meting) | alle jaren | laatste 365 dagen |
+| Ouder | idem | 1 waarde per dag |
+
+- **Bron:** twee WeatherLink-exports, omgezet met `tools/build_history.py`. 2011-2013 om de 30 min, zonder min/max temperatuur en zonnestraling; zonnestraling enkel 2022-2025.
+- **Niet gebruikt:** wind na 27/12/2025 16:00 en regen na 28/12/2025 16:15 (sensoren gaven enkel nullen), temperatuur/vocht/zon van 22-27/05/2026 (onrealistisch). Gat 29/12/2025 - 14/01/2026.
+- **Geen kalibraties** op de oude data (die gelden vanaf juni 2026).
+- **Windroos** vraagt detaildata en blijft online leeg voor oude maanden.
+
+**Back-up van de sheet (enkel PC):** bij elke opstart (en om de 6 u) komen de nieuwe rijen in `sheet_backup.parquet`. Dat bestand en `history.parquet` staan in de map die in `streamlit_app/data/local_dir.txt` genoemd wordt (OneDrive).
+
+**Jaarlijks opruimen (eerste keer vanaf juni 2027)**, in de projectmap:
+""")
+st.code(".venv\\Scripts\\python.exe tools\\archive_old_rows.py", language="powershell")
+st.markdown("""
+Het script controleert de back-up, bewaart de dagwaarden en zegt welke rijen je zelf uit de sheet mag verwijderen. Daarna `daily_history.parquet` committen en pushen.
 """)
 
 st.subheader("windroos")

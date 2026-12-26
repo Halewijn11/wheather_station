@@ -7,3 +7,10 @@ knowledge_base/
 .vscode/ipch
 *.pyc
 src/secrets.h
+
+# old weather data that stays on this PC
+streamlit_app/data/history.parquet
+streamlit_app/data/sheet_backup.parquet
+streamlit_app/data/removed_*.csv
+streamlit_app/data/*.tmp
+streamlit_app/data/local_dir.txt

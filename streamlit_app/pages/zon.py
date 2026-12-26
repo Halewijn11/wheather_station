@@ -28,7 +28,7 @@ st.caption("Geschatte zonne-instraling per m², per dag. Zelfde berekening als '
 tz = pytz.timezone('Europe/Brussels')
 now_local = datetime.now(tz)
 
-years = list(range(2025, now_local.year + 1))
+years = sorted(set(utils.available_years(df, 'light_intensity_avg')) | {now_local.year})
 default_year_index = years.index(now_local.year) if now_local.year in years else len(years) - 1
 
 col_year, col_month = st.columns(2)
@@ -41,7 +41,8 @@ with col_month:
         index=now_local.month - 1,
     )
 
-daily = utils.compute_daily_solar_energy(df, selected_year, selected_month)
+daily = utils.compute_daily_solar_energy(
+    utils.with_history_month(df, selected_year, selected_month), selected_year, selected_month)
 daily = utils.add_clearness_index(daily)
 daily_present = daily[daily['has_data']].copy()
 
@@ -98,13 +99,15 @@ else:
 st.subheader("Zon per maand")
 
 light_col = 'light_intensity_avg'
-work = df.dropna(subset=['received_at', light_col]).copy() if not df.empty and light_col in df.columns else pd.DataFrame()
+all_data = pd.concat([utils.daily_history_before(df), df], ignore_index=True)
+work = all_data.dropna(subset=['received_at', light_col]).copy() if light_col in all_data.columns else pd.DataFrame()
 
 if not work.empty:
     work['local_dt'] = work['received_at'].dt.tz_convert(tz)
     work['year'] = work['local_dt'].dt.year
     work['month'] = work['local_dt'].dt.month
-    wh_totals = (work[light_col] * (5 / 60)).groupby([work['year'], work['month']]).sum()
+    minutes = work['interval_min'].fillna(5) if 'interval_min' in work.columns else 5
+    wh_totals = (work[light_col] * (minutes / 60)).groupby([work['year'], work['month']]).sum()
     monthly_counts = work.groupby(['year', 'month']).size()
     table_years = sorted(work['year'].unique())
 else:

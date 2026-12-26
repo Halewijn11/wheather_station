@@ -15,6 +15,7 @@ import uuid
 import json
 import time
 import threading
+import history
 from urllib.request import urlopen
 from pandas.tseries.frequencies import to_offset
 
@@ -88,7 +89,8 @@ def _render_specific_day_picker():
     today_local = datetime.now(tz).date()
 
     default_day = st.session_state.get(SPECIFIC_DAY_KEY, today_local)
-    selected_day = st.date_input("Day", value=default_day, max_value=today_local)
+    selected_day = st.date_input("Day", value=default_day, max_value=today_local,
+                                 min_value=first_history_date())
 
     st.session_state[SPECIFIC_DAY_KEY] = selected_day
 
@@ -101,7 +103,7 @@ def _render_specific_month_pickers(df):
 
     years = None
     if df is not None and not df.empty and 'received_at' in df.columns:
-        years = sorted(df['received_at'].dt.tz_convert(tz).dt.year.unique().tolist())
+        years = available_years(df)
     if not years:
         years = [now_local.year]
 
@@ -142,10 +144,12 @@ def _render_custom_range_pickers():
 
     from_col, to_col = st.columns(2)
     with from_col:
-        from_date = st.date_input("From date", value=default_from.date(), max_value=today_local)
+        from_date = st.date_input("From date", value=default_from.date(), max_value=today_local,
+                                  min_value=first_history_date())
         from_time = st.time_input("From time", value=default_from.time())
     with to_col:
-        to_date = st.date_input("To date", value=default_to.date(), max_value=today_local)
+        to_date = st.date_input("To date", value=default_to.date(), max_value=today_local,
+                                min_value=first_history_date())
         to_time = st.time_input("To time", value=default_to.time())
 
     from_dt_local = tz.localize(datetime.combine(from_date, from_time))
@@ -177,6 +181,151 @@ def get_full_payload_colname(col_name):
 
 # def get_metadata_google_sheet_col_name(col_name):
 #     return f"uplink_message_decoded_payload{col_name}"
+# --- Old data (see history.py): loaded only when a page asks for an old period ---
+def _history_stamp():
+    """Changes when a data file changes, so the caches below reload."""
+    paths = (history.FULL_PATH, history.RECENT_PATH, history.DAILY_PATH, history.BACKUP_PATH)
+    return tuple(os.path.getmtime(p) if os.path.exists(p) else 0 for p in paths)
+
+
+@st.cache_resource(max_entries=2, show_spinner="Archief laden...")
+def _daily_history(stamp):
+    return history.read(history.DAILY_PATH)
+
+
+def _pruned_rows(first_live):
+    """Sheet rows that were removed from the sheet, from the local backup."""
+    backup = history.read(history.BACKUP_PATH)
+    if backup.empty:
+        return backup
+    old = backup[history.parse_times(backup['received_at']) < first_live]
+    if old.empty:
+        return old
+    curve = pd.read_csv(os.path.join(os.path.dirname(__file__), 'assets', 'LiPo_smooth_discharge_curve.csv'))
+    old = tidy_google_sheet_df(old, curve)
+    old['interval_min'] = 5
+    return old
+
+
+@st.cache_resource(max_entries=2, show_spinner="Archief laden...")
+def _history_rows(stamp, first_live):
+    """
+    Everything older than the sheet, sorted by time. Full detail when the local
+    archive is there; otherwise the last 365 days in detail and one row per day
+    before that.
+    """
+    full = history.has_full_history()
+    detail = history.read(history.FULL_PATH if full else history.RECENT_PATH)
+    if full:
+        pruned = _pruned_rows(first_live)
+        if not pruned.empty:
+            detail = pd.concat([detail, pruned], ignore_index=True)
+    daily = _daily_history(stamp)
+    if not detail.empty:
+        detail = detail[detail['received_at'] < first_live]
+    if not daily.empty:
+        daily = daily[history.local_dates(daily['received_at']) < first_live.tz_convert(history.TZ).date()]
+        if not detail.empty:
+            daily = daily[~history.local_dates(daily['received_at']).isin(set(history.local_dates(detail['received_at'])))]
+    parts = [p for p in (detail, daily) if not p.empty]
+    if not parts:
+        return pd.DataFrame({'received_at': pd.to_datetime([], utc=True)})
+    return pd.concat(parts, ignore_index=True).sort_values('received_at', kind='stable').reset_index(drop=True)
+
+
+def _first_live(live):
+    first = live['received_at'].min() if not live.empty else pd.NaT
+    return first if pd.notna(first) else pd.Timestamp.now(tz='UTC')
+
+
+def first_history_date():
+    """Start of the oldest month with data (for the date pickers), or None."""
+    daily = _daily_history(_history_stamp())
+    return history.local_dates(daily['received_at']).min().replace(day=1) if not daily.empty else None
+
+
+def daily_history_before(live):
+    """Old daily rows older than the live data (for the per-month tables)."""
+    daily = _daily_history(_history_stamp())
+    if daily.empty:
+        return daily
+    first_day = _first_live(live).tz_convert(history.TZ).date()
+    return daily[history.local_dates(daily['received_at']) < first_day]
+
+
+def available_years(live, col=None):
+    """Years with live or old data (optionally: with values in `col`)."""
+    years = set()
+    for frame in (live, daily_history_before(live)):
+        if frame.empty or (col is not None and col not in frame.columns):
+            continue
+        times = frame['received_at'] if col is None else frame.loc[frame[col].notna(), 'received_at']
+        years.update(times.dt.tz_convert(history.TZ).dt.year.unique().tolist())
+    return sorted(int(y) for y in years)
+
+
+def with_history(live, start, end):
+    """Old + live rows with start <= received_at <= end. Live columns are always present."""
+    start, end = pd.Timestamp(start).tz_convert('UTC'), pd.Timestamp(end).tz_convert('UTC')
+    live_part = live[(live['received_at'] >= start) & (live['received_at'] <= end)]
+    first_live = _first_live(live)
+    if start >= first_live:
+        return live_part.copy()
+    old = _history_rows(_history_stamp(), first_live)
+    times = old['received_at']
+    old = old.iloc[times.searchsorted(start, 'left'):times.searchsorted(end, 'right')]
+    if old.empty:
+        return live_part.copy()
+    old = old.copy()
+    old['seconds_since_now'] = (pd.Timestamp.now(tz='UTC') - old['received_at']).dt.total_seconds()
+    parts = [old] + ([live_part] if not live_part.empty else [])
+    out = pd.concat(parts, ignore_index=True)
+    return out.reindex(columns=out.columns.union(live.columns, sort=False))
+
+
+def with_history_month(live, year, month):
+    tz = pytz.timezone('Europe/Brussels')
+    start = tz.localize(datetime(year, month, 1))
+    end = tz.localize(datetime(year + month // 12, month % 12 + 1, 1)) - timedelta(seconds=1)
+    return with_history(live, start, end)
+
+
+def _selected_bounds(window_label):
+    """(start, end) of a picked period, or None for the windows relative to now."""
+    tz = pytz.timezone('Europe/Brussels')
+    now = datetime.now(tz)
+    if window_label == CUSTOM_RANGE_LABEL and st.session_state.get(CUSTOM_RANGE_VALID_KEY, False):
+        return st.session_state[CUSTOM_RANGE_FROM_KEY], st.session_state[CUSTOM_RANGE_TO_KEY]
+    if window_label == SPECIFIC_MONTH_LABEL:
+        year = st.session_state.get(SPECIFIC_MONTH_YEAR_KEY, now.year)
+        month = st.session_state.get(SPECIFIC_MONTH_MONTH_KEY, now.month)
+        return (tz.localize(datetime(year, month, 1)),
+                tz.localize(datetime(year + month // 12, month % 12 + 1, 1)))
+    if window_label == SPECIFIC_DAY_LABEL:
+        day = st.session_state.get(SPECIFIC_DAY_KEY, now.date())
+        start = tz.localize(datetime(day.year, day.month, day.day))
+        return start, start + timedelta(days=1)
+    return None
+
+
+def data_for_selection(live, window_label):
+    """
+    The data the selected period needs: `live` itself, or old + live rows when a
+    picked period reaches back before the sheet. Includes a week before the
+    start so the first wind bucket is complete.
+    """
+    bounds = _selected_bounds(window_label)
+    if bounds is None or pd.Timestamp(bounds[0]).tz_convert('UTC') >= _first_live(live):
+        return live
+    return with_history(live, pd.Timestamp(bounds[0]) - timedelta(days=7), bounds[1])
+
+
+def show_daily_only_note(df):
+    if 'is_daily' in df.columns and df['is_daily'].eq(True).any():
+        st.caption("Voor (een deel van) deze periode zijn online enkel dagwaarden beschikbaar. "
+                   "De detaildata staat op de PC.")
+
+
 def filter_by_recency(df, window_label=None, hours=0, minutes=0, seconds=0, 
                       time_colname = 'seconds_since_now', 
                       colname_unit = 'seconds', mode = 'live'):
@@ -327,6 +476,17 @@ def compute_dew_point_series(temp_c, rh_pct):
     return pd.Series(dew_point_c, index=temp_c.index) if hasattr(temp_c, 'index') else dew_point_c
 
 
+def _minutes(df, default):
+    """Minutes each record stands for (old data has other intervals than the sensor)."""
+    return df['interval_min'].fillna(default) if 'interval_min' in df.columns else default
+
+
+def _extreme(work, col, kind):
+    """Values to take the max/min of: daily rows carry the day's own max/min."""
+    name = f'{col}_day{kind}'
+    return work[name].fillna(work[col]) if name in work.columns else work[col]
+
+
 def compute_todays_solar_energy(df, col='light_intensity_avg', interval_minutes=5):
     """
     Rough estimate of today's solar irradiation energy per m², integrating the
@@ -348,7 +508,7 @@ def compute_todays_solar_energy(df, col='light_intensity_avg', interval_minutes=
     if today.empty:
         return 0.0, 0.0
 
-    wh_per_m2 = (today[col] * (interval_minutes / 60)).sum()
+    wh_per_m2 = (today[col] * (_minutes(today, interval_minutes) / 60)).sum()
     kwh_per_m2 = wh_per_m2 / 1000
     mj_per_m2 = wh_per_m2 * 3600 / 1_000_000
     return kwh_per_m2, mj_per_m2
@@ -372,7 +532,7 @@ def compute_daily_solar_energy(df, year, month, col='light_intensity_avg', inter
         work = df.dropna(subset=['received_at', col]).copy()
         work['local_date'] = work['received_at'].dt.tz_convert(tz).dt.date
         work = work[(work['local_date'] >= month_start) & (work['local_date'] <= month_end)]
-        wh_by_day = (work[col] * (interval_minutes / 60)).groupby(work['local_date']).sum()
+        wh_by_day = (work[col] * (_minutes(work, interval_minutes) / 60)).groupby(work['local_date']).sum()
     else:
         wh_by_day = pd.Series(dtype=float)
 
@@ -484,7 +644,9 @@ def compute_daily_temperature_stats(df, year, month, avg_col='sht_temperature_av
         work = df.dropna(subset=['received_at']).copy()
         work['local_date'] = work['received_at'].dt.tz_convert(tz).dt.date
         work = work[(work['local_date'] >= month_start) & (work['local_date'] <= month_end)]
-        daily_stats = work.groupby('local_date')[avg_col].agg(['mean', 'max', 'min'])
+        work['_max'], work['_min'] = _extreme(work, avg_col, 'max'), _extreme(work, avg_col, 'min')
+        daily_stats = work.groupby('local_date').agg(
+            mean=(avg_col, 'mean'), max=('_max', 'max'), min=('_min', 'min'))
     else:
         daily_stats = pd.DataFrame(columns=['mean', 'max', 'min'])
 
@@ -531,14 +693,22 @@ def compute_monthly_stats(df, year, month, col, mean_min_threshold=None):
     if work.empty:
         return empty_result
 
-    max_idx = work[col].idxmax()
-    min_idx = work[col].idxmin()
-    mean_source = work[work[col] > mean_min_threshold] if mean_min_threshold is not None else work
+    highs, lows = _extreme(work, col, 'max'), _extreme(work, col, 'min')
+    max_idx = highs.idxmax()
+    min_idx = lows.idxmin()
+    values = work[col]
+    if mean_min_threshold is not None:
+        if f'{col}_daylight' in work.columns:
+            values = work[f'{col}_daylight'].fillna(values)
+        values = values[values > mean_min_threshold]
+    # Daily and detail rows mixed: average per day first, so every day counts once.
+    if 'is_daily' in work.columns and work['is_daily'].eq(True).any():
+        values = values.groupby(work.loc[values.index, 'local_date']).mean()
     return {
-        'mean': float(mean_source[col].mean()) if not mean_source.empty else None,
-        'max': float(work.loc[max_idx, col]),
+        'mean': float(values.mean()) if not values.empty else None,
+        'max': float(highs.loc[max_idx]),
         'max_date': work.loc[max_idx, 'local_date'],
-        'min': float(work.loc[min_idx, col]),
+        'min': float(lows.loc[min_idx]),
         'min_date': work.loc[min_idx, 'local_date'],
     }
 
@@ -718,6 +888,12 @@ def _fetch_raw_sheet():
                 pass
         df = pd.read_csv(_DATA_EXPORT_URL)
         store['df'], store['full_at'] = df, time.time()
+        if history.has_full_history():  # only on the PC that holds the archive
+            try:
+                print(f"sheet backup: {history.merge_into_backup(df)} new rows")
+            except Exception as e:
+                print(f"sheet backup FAILED: {e}")
+                st.warning(f"Back-up van de Google Sheet is mislukt: {e}")
         return df
 
 
@@ -858,8 +1034,12 @@ def resample_data(df, sum_cols=None, cumulative_cols=None):
         resample_rate = '30min'
     elif span <= pd.Timedelta(days=30):
         resample_rate = '1h'
-    else:
+    elif span <= pd.Timedelta(days=120):
         resample_rate = '3h'
+    elif span <= pd.Timedelta(days=3 * 366):
+        resample_rate = '1D'
+    else:
+        resample_rate = '7D'
 
     # Validate frequency to catch invalid aliases early.
     to_offset(resample_rate)
@@ -868,7 +1048,21 @@ def resample_data(df, sum_cols=None, cumulative_cols=None):
     # Default to mean for most variables (temp, humidity, etc.)
     # label='right' labels the bucket with the end of the interval, 
     # which reduces the "offset" perceived in the graphs
-    resampled_df = df.select_dtypes(include=['number']).resample(resample_rate).mean()
+    numbers = df.select_dtypes(include=['number'])
+    resampled_df = numbers.resample(resample_rate).mean()
+
+    if resample_rate in ('1D', '7D'):
+        # A mean of maxima (or of angles) says nothing over a day or week.
+        for col in numbers.columns:
+            if col.endswith('_max'):
+                resampled_df[col] = numbers[col].resample(resample_rate).max()
+            elif col.endswith('_min'):
+                resampled_df[col] = numbers[col].resample(resample_rate).min()
+        if 'wind_direction' in numbers.columns:
+            rad = np.deg2rad(numbers['wind_direction'])
+            sin = np.sin(rad).resample(resample_rate).mean()
+            cos = np.cos(rad).resample(resample_rate).mean()
+            resampled_df['wind_direction'] = np.degrees(np.arctan2(sin, cos)) % 360
     
     # Drop empty buckets (NaN rows) to remove "holes" in the line charts
     resampled_df = resampled_df.dropna(how='all')
@@ -1554,7 +1748,7 @@ def get_day_boundaries(timestamps, x_col='received_at'):
     ts_min, ts_max = timestamps.min(), timestamps.max()
     local_min, local_max = ts_min.tz_convert(tz), ts_max.tz_convert(tz)
 
-    if local_min.date() == local_max.date():
+    if local_min.date() == local_max.date() or (local_max - local_min).days > 45:
         return pd.DataFrame({x_col: []})
 
     boundaries = []
@@ -1774,11 +1968,11 @@ class TimeSeriesDashboardItem:
             # labeled with the max value just above it. Sourced from min_max_df
             # (raw, unresampled data) when available, so the line agrees with the
             # min/max caption in the metric column instead of a resampled mean.
-            if show_max_line and min_max_df is not None and not min_max_df.empty and max_col:
+            if show_max_line and min_max_df is not None and not min_max_df.empty and max_col and min_max_df[max_col].notna().any():
                 main_max_idx = min_max_df[max_col].idxmax()
                 main_max = min_max_df.loc[main_max_idx, max_col]
                 main_max_time = min_max_df.loc[main_max_idx, x_col]
-            elif show_max_line:
+            elif show_max_line and df[max_line_col or self.y_col_main].notna().any():
                 max_series = df[max_line_col or self.y_col_main]
                 main_max_idx = max_series.idxmax()
                 main_max = max_series.loc[main_max_idx] if pd.notna(main_max_idx) else None
@@ -1815,11 +2009,11 @@ class TimeSeriesDashboardItem:
             # labeled with the min value just below it. Sourced from min_max_df
             # (raw, unresampled data) when available, so the line agrees with the
             # min/max caption in the metric column instead of a resampled mean.
-            if show_min_line and min_max_df is not None and not min_max_df.empty and min_col:
+            if show_min_line and min_max_df is not None and not min_max_df.empty and min_col and min_max_df[min_col].notna().any():
                 main_min_idx = min_max_df[min_col].idxmin()
                 main_min = min_max_df.loc[main_min_idx, min_col]
                 main_min_time = min_max_df.loc[main_min_idx, x_col]
-            elif show_min_line:
+            elif show_min_line and df[min_line_col or self.y_col_main].notna().any():
                 min_series = df[min_line_col or self.y_col_main]
                 main_min_idx = min_series.idxmin()
                 main_min = min_series.loc[main_min_idx] if pd.notna(main_min_idx) else None
@@ -2539,7 +2733,8 @@ _COMPASS_NL = ['N', 'NNO', 'NO', 'ONO', 'O', 'OZO', 'ZO', 'ZZO',
 
 
 _BUCKET_STEP = {'30m': pd.Timedelta(minutes=30), '1h': pd.Timedelta(hours=1),
-                '6h': pd.Timedelta(hours=6), 'D': pd.Timedelta(days=1), 'W': pd.Timedelta(days=7)}
+                '6h': pd.Timedelta(hours=6), 'D': pd.Timedelta(days=1), 'W': pd.Timedelta(days=7),
+                'M': pd.DateOffset(months=1)}
 _UTC_BUCKET_KINDS = ('30m', '1h')  # cut in UTC: boundaries equal Brussels, no DST ambiguity
 
 
@@ -2553,7 +2748,9 @@ def _wind_bucket_kind(span):
         return '6h'
     if span <= pd.Timedelta(days=45):
         return 'D'
-    return 'W'
+    if span <= pd.Timedelta(days=370):
+        return 'W'
+    return 'M'
 
 
 def _floor_bucket(ts, kind):
@@ -2565,6 +2762,8 @@ def _floor_bucket(ts, kind):
     if kind == '6h':
         return ts.dt.floor('6h')
     day = ts.dt.normalize()
+    if kind == 'M':
+        return day - pd.to_timedelta(ts.dt.day - 1, unit='D')
     return day if kind == 'D' else day - pd.to_timedelta(ts.dt.weekday, unit='D')
 
 
@@ -2608,7 +2807,7 @@ def build_wind_bucket_data(df, range_start, range_end, min_gust_for_direction=2.
                                       'is_midnight', 'compass', 'show_label'])
         empty.attrs['bucket_kind'] = kind
         return empty
-    full_idx = pd.date_range(start_b, end_b, freq=step)
+    full_idx = pd.date_range(start_b, end_b, freq='MS' if kind == 'M' else step)
 
     work['hour'] = _floor_bucket(ts, kind)
     work = work[(work['hour'] >= start_b) & (work['hour'] <= end_b)]
@@ -2644,8 +2843,9 @@ def build_wind_bucket_data(df, range_start, range_end, min_gust_for_direction=2.
             else (f"{t.hour}u" if t.minute == 0 else f"{t.hour}:{t.minute:02d}")
             for t in local]
         out['is_midnight'] = np.asarray((local.hour == 0) & (local.minute == 0))
-    else:  # day / week buckets: label = start date of the bucket
-        out['hour_label'] = [f"{t.day}/{t.month}" for t in g.index]
+    else:  # day / week / month buckets: label = start date of the bucket
+        out['hour_label'] = [f"{t.month}/{t.year % 100:02d}" if kind == 'M' else f"{t.day}/{t.month}"
+                             for t in g.index]
         out['is_midnight'] = False
     out['compass'] = out['direction'].apply(
         lambda d: _COMPASS_NL[int(round(d / 22.5)) % 16] if pd.notna(d) else None)

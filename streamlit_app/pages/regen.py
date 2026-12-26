@@ -46,7 +46,12 @@ df = utils.get_data(discharge_curve)
 utils.show_last_datapoint_caption(df)
 
 tz = pytz.timezone('Europe/Brussels')
-work = df.dropna(subset=['received_at']).copy() if not df.empty else df
+# Live data plus, once rows have been removed from the sheet, their daily values.
+# Months before the sensor come from HISTORICAL_RAIN_MM below.
+removed = utils.daily_history_before(df)
+if not removed.empty:
+    removed = removed[removed['received_at'] >= pd.Timestamp('2026-06-01', tz=tz)]
+work = pd.concat([removed, df], ignore_index=True).dropna(subset=['received_at'])
 
 if not work.empty and 'rain_mm' in work.columns:
     work['local_dt'] = work['received_at'].dt.tz_convert(tz)
@@ -68,7 +73,7 @@ st.subheader("Regenval per dag")
 if not sensor_years:
     st.info("Geen live sensordata beschikbaar voor een dagelijkse weergave.")
 else:
-    daily_years = sorted(sensor_years)
+    daily_years = utils.available_years(df, 'rain_mm')
     now_local = datetime.now(tz)
     default_year_index = daily_years.index(now_local.year) if now_local.year in daily_years else len(daily_years) - 1
 
@@ -83,7 +88,8 @@ else:
             key="regen_daily_month",
         )
 
-    daily_rain = utils.compute_daily_rain(df, daily_year, daily_month)
+    daily_rain = utils.compute_daily_rain(
+        utils.with_history_month(df, daily_year, daily_month), daily_year, daily_month)
     daily_rain_present = daily_rain[daily_rain['has_data']].copy()
 
     if daily_rain_present.empty:
