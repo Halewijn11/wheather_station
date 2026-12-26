@@ -204,27 +204,30 @@ for y in table_years:
     table_rows.append(row)
     value_rows.append(value_row)
 
-# "Totaal" row: per-month sum across all years
-total_row = {"Jaar": "Totaal"}
-grand_total, grand_has_data = 0.0, False
+# "Gemiddelde" row: per-month average across years. A month counts only when
+# (nearly) complete: the running month or a sensor start would pull it down.
+MIN_COVERAGE = 0.9
+if not work.empty:
+    days_with_data = work['local_dt'].dt.day.groupby([work['year'], work['month']]).nunique()
+
+
+def is_complete(year, month):
+    if (year == current_year and month == current_month) or not cell_kwh(year, month)[1]:
+        return False
+    return days_with_data.loc[(year, month)] >= MIN_COVERAGE * calendar.monthrange(year, month)[1]
+
+
+avg_row = {"Jaar": "Gemiddelde"}
 for m, label in zip(months, month_labels):
-    month_total, month_has_data, month_partial = 0.0, False, False
-    for y in table_years:
-        val, present = cell_kwh(y, m)
-        if present:
-            month_has_data = True
-            month_total += val
-            if y == current_year and m == current_month:
-                month_partial = True
-    if month_has_data:
-        total_row[label] = fmt_kwh(month_total, month_partial)
-        grand_total += month_total
-        grand_has_data = True
-    else:
-        total_row[label] = ""
-total_row["Totaal"] = fmt_kwh(grand_total, current_year in table_years) if grand_has_data else ""
-table_rows.append(total_row)
-value_rows.append({"Jaar": "Totaal", **{label: float("nan") for label in month_labels}, "Totaal": float("nan")})
+    values = [cell_kwh(y, m)[0] for y in table_years if is_complete(y, m)]
+    avg_row[label] = fmt_kwh(sum(values) / len(values), False) if values else ""
+
+# Corner cell: average yearly total, only over years with 12 complete months
+year_totals = [sum(cell_kwh(y, m)[0] for m in months)
+               for y in table_years if all(is_complete(y, m) for m in months)]
+avg_row["Totaal"] = fmt_kwh(sum(year_totals) / len(year_totals), False) if year_totals else ""
+table_rows.append(avg_row)
+value_rows.append({"Jaar": "Gemiddelde", **{label: float("nan") for label in month_labels}, "Totaal": float("nan")})
 
 if not table_years:
     st.info("Geen live sensordata beschikbaar.")
@@ -250,7 +253,7 @@ else:
             frac = max(0.0, min(1.0, frac))
         return rgb_to_hex(lerp(LIGHT, DARK, frac))
 
-    month_cells = values_df.drop(index="Totaal", columns="Totaal")
+    month_cells = values_df.drop(index="Gemiddelde", columns="Totaal")
     data_min = float(month_cells.min().min())
     data_max = float(month_cells.max().max())
     if data_max <= data_min:
@@ -267,7 +270,7 @@ else:
     def style_row(row):
         styles = []
         for col in table_df.columns:
-            if row.name == "Totaal" or col == "Totaal":
+            if row.name == "Gemiddelde" or col == "Totaal":
                 styles.append("")
                 continue
             v = values_df.loc[row.name, col]
@@ -278,3 +281,8 @@ else:
     table_height = (len(table_df) + 1) * 35 + 3
     st.dataframe(styled, use_container_width=True, height=table_height)
     st.caption("Waarden in kWh/m². * = lopende maand, nog niet volledig. Schatting op basis van de lichtsensor (geen gekalibreerde pyranometer).")
+    st.caption(
+        "De 'Gemiddelde'-rij toont per maand het gemiddelde over de jaren. Een maand telt mee vanaf 90% "
+        "dagen met metingen; de lopende maand telt niet mee. Rechtsonder: gemiddeld jaartotaal van de "
+        "jaren met 12 zulke maanden."
+    )
