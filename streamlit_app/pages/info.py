@@ -44,16 +44,34 @@ Hoe een datapunt in een grafiek berekend wordt:
 - Dauwpunt wordt bereken met de formule van Magnus-Tetens.
 """)
 
-st.subheader("Oude data (Davis-archief, aug 2011 - dec 2025)")
+st.subheader("Herkomst van de data")
+st.markdown("""
+| periode | bron |
+|---|---|
+| 19 augustus 2011 - 29 december 2025 | Davis-station (WeatherLink) |
+| **1 januari - 31 mei 2026** | **Ecowitt-station "ECO Affligem"** |
+| vanaf juni 2026 | huidige LoRaWAN-sensor |
+
+30 en 31 december 2025 ontbreken.
+
+**Over de Ecowitt-data**
+- Geëxporteerd van ecowitt.net op 26 december 2026, één meting per 30 minuten, omgezet met `tools/import_ecowitt.py`.
+- Luchtdruk: **+3,9 hPa** bijgeteld (mediaan verschil met de Davis over januari-mei 2026).
+- Regen: uit de maandteller van het station.
+- Zonnestraling: enkel gemiddelde, geen maximum.
+- Temperatuur en vocht niet gecorrigeerd. Ter vergelijking met de Davis: 's nachts ongeveer 3 °C kouder, 's middags ruim 1 °C warmer.
+""")
+
+st.subheader("Oude data (aug 2011 - mei 2026)")
 st.markdown("""
 | | op de PC | online |
 |---|---|---|
 | Detail (elke meting) | alle jaren | laatste 365 dagen |
 | Ouder | idem | 1 waarde per dag |
 
-- **Bron:** twee WeatherLink-exports, omgezet met `tools/build_history.py`. 2011-2013 om de 30 min, zonder min/max temperatuur en zonnestraling; zonnestraling enkel 2022-2025.
-- **Niet gebruikt:** wind na 27/12/2025 16:00 en regen na 28/12/2025 16:15 (sensoren gaven enkel nullen), alles van januari t/m mei 2026. Het archief stopt op 29/12/2025; de huidige sensor begint in juni 2026.
-- **Geen kalibraties** op de oude data (die gelden vanaf juni 2026).
+- **Davis:** twee WeatherLink-exports, omgezet met `tools/build_history.py`. 2011-2013 om de 30 min, zonder min/max temperatuur en zonnestraling; zonnestraling enkel 2022-2025.
+- **Niet gebruikt van de Davis:** wind na 27/12/2025 16:00 en regen na 28/12/2025 16:15 (sensoren gaven enkel nullen), alles van januari t/m mei 2026.
+- **Geen kalibraties uit de sheet** op de oude data (die gelden vanaf juni 2026).
 - **Windroos** vraagt detaildata en blijft online leeg voor oude maanden.
 
 **Back-up van de sheet (enkel PC):** bij elke opstart (en om de 6 u) komen de nieuwe rijen in `sheet_backup.parquet`. Dat bestand en `history.parquet` staan in de map die in `streamlit_app/data/local_dir.txt` genoemd wordt (OneDrive).

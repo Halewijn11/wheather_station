@@ -8,6 +8,7 @@ One-off conversion of the two Davis WeatherLink exports into the app's files.
 """
 import os
 import sys
+from datetime import timezone
 
 import numpy as np
 import pandas as pd
@@ -92,6 +93,13 @@ def main(compact_path, tab_path):
     d = d.drop_duplicates().sort_values('received_at', kind='stable').reset_index(drop=True)
     # Clock changes give a few DIFFERENT records the same time: keep both, 1 s apart.
     d['received_at'] += pd.to_timedelta(d.groupby('received_at').cumcount(), unit='s')
+
+    # Later rows already in the archive (tools/import_ecowitt.py) stay.
+    old = history.read(history.FULL_PATH)
+    if not old.empty:
+        later = old[old['received_at'] >= ARCHIVE_END.tz_localize(history.TZ)]
+        d['received_at'] = d['received_at'].dt.tz_convert(timezone.utc)
+        d = pd.concat([d, later], ignore_index=True)
 
     recent = d[d['received_at'] >= pd.Timestamp.now(tz='UTC') - pd.Timedelta(days=365)]
     history.write(d, history.FULL_PATH)

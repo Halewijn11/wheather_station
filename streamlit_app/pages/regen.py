@@ -20,6 +20,7 @@ st_autorefresh(interval=360_000, key="regen_autorefresh")
 # Historical monthly totals (mm) from before the sensor's own logging started.
 # Aug 2011-2025: monthly sums of the Davis WeatherLink archive export (local
 # time), verified against it. Months without data are omitted.
+# Jan-May 2026: Ecowitt station (month counter, see tools/import_ecowitt.py).
 HISTORICAL_RAIN_MM = {
     2011: {8: 46.6, 9: 51.4, 10: 45.0, 11: 7.8, 12: 128.8},
     2012: {1: 65.0, 2: 22.0, 3: 27.4, 4: 65.4, 5: 53.4, 6: 97.0, 7: 96.2, 8: 25.0, 9: 38.8, 10: 93.8, 11: 33.0, 12: 142.8},
@@ -36,6 +37,7 @@ HISTORICAL_RAIN_MM = {
     2023: {1: 96.2, 2: 10.2, 3: 120.2, 4: 76.6, 5: 72.0, 6: 41.4, 7: 117.0, 8: 110.8, 9: 69.8, 10: 125.2, 11: 166.4, 12: 101.8},
     2024: {1: 84.4, 2: 116.2, 3: 82.6, 4: 79.4, 5: 106.6, 6: 85.4, 7: 85.2, 8: 95.0, 9: 100.8, 10: 64.6, 11: 81.2, 12: 68.4},
     2025: {1: 123.6, 2: 45.6, 3: 6.8, 4: 9.4, 5: 27.0, 6: 37.8, 7: 82.0, 8: 18.8, 9: 58.6, 10: 104.0, 11: 69.4, 12: 32.2},
+    2026: {1: 90.6, 2: 122.4, 3: 63.7, 4: 6.2, 5: 79.7},
 }
 
 current_dir = os.path.dirname(__file__)
@@ -177,7 +179,7 @@ for m, label in zip(months, month_labels):
 complete_year_totals = []
 for y in years:
     month_presence = [cell_value(y, m) for m in months]
-    if all(present for _, present in month_presence):
+    if y != current_year and all(present for _, present in month_presence):
         complete_year_totals.append(sum(val for val, _ in month_presence))
 avg_row["Totaal"] = fmt(sum(complete_year_totals) / len(complete_year_totals), False) if complete_year_totals else ""
 table_rows.append(avg_row)
@@ -237,7 +239,7 @@ else:
     styled = table_df.style.apply(style_row, axis=1)
     table_height = (len(table_df) + 1) * 35 + 3  # header row + one row per year, no vertical scroll
     st.dataframe(styled, use_container_width=True, height=table_height)
-    st.caption("Waarden in mm. * = lopende maand, nog niet volledig. Data vóór 2026 is historisch, handmatig ingevoerd.")
+    st.caption("Waarden in mm. * = lopende maand, nog niet volledig. Data vóór juni 2026 is historisch: Davis t/m 2025, Ecowitt januari-mei 2026.")
     st.caption(
         "De 'Gemiddelde'-rij toont per maand het gemiddelde over alle jaren met een volledige meting voor "
         "die maand - de lopende, nog onvolledige maand telt niet mee. De hoekcel rechtsonder is het gemiddelde "
