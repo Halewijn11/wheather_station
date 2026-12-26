@@ -4,8 +4,9 @@ Excel copy of a parquet file, written next to it, for checking by eye.
     python tools/export_excel.py                  history.parquet -> history.xlsx
     python tools/export_excel.py <file.parquet>   any other parquet file
 
-Snapshot: run again after the parquet file changed. Values as stored; only
-received_at is shown twice (Belgian time and UTC), Excel has no time zones.
+Snapshot. The app on the PC with the archive redoes history.xlsx once a day
+(utils._start_daily_excel). Values as stored; only received_at is shown twice
+(Belgian time and UTC), Excel has no time zones.
 """
 import os
 import sys
@@ -50,7 +51,7 @@ def export(path):
     for row in table.itertuples(index=False, name=None):
         sheet.append(row)
 
-    tmp = target + '.tmp'
+    tmp = f'{target}.{os.getpid()}.tmp'  # own name: app and hand-run may overlap
     book.save(tmp)
     try:
         os.replace(tmp, target)

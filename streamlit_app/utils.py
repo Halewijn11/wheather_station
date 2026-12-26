@@ -15,6 +15,8 @@ import uuid
 import json
 import time
 import threading
+import subprocess
+import sys
 import history
 from urllib.request import urlopen
 from pandas.tseries.frequencies import to_offset
@@ -870,6 +872,26 @@ def _raw_store():
     return {'df': None, 'full_at': 0.0, 'lock': threading.Lock()}
 
 
+@st.cache_resource
+def _excel_job():
+    return {'process': None}
+
+
+def _start_daily_excel():
+    """
+    history.xlsx once a day, next to history.parquet. Own process: writing takes
+    about a minute and would slow the app. Open in Excel -> the export fails,
+    the file keeps its old date and the next full download tries again.
+    """
+    target = os.path.splitext(history.FULL_PATH)[0] + '.xlsx'
+    if os.path.exists(target) and date.fromtimestamp(os.path.getmtime(target)) == date.today():
+        return
+    job = _excel_job()
+    if job['process'] is None or job['process'].poll() is not None:
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'export_excel.py')
+        job['process'] = subprocess.Popen([sys.executable, script])
+
+
 def _fetch_raw_sheet():
     """
     Raw sheet df. Full CSV download (~4s, 12MB) only on first call / every
@@ -903,6 +925,7 @@ def _fetch_raw_sheet():
                 print(f"sheet backup: {history.merge_into_backup(df)} new rows")
                 added = history.sync_full_history(_tidy_backup(history.read(history.BACKUP_PATH)))
                 print(f"history.parquet: {added} new rows")
+                _start_daily_excel()
             except Exception as e:
                 print(f"sheet backup FAILED: {e}")
                 st.warning(f"Back-up van de Google Sheet is mislukt: {e}")
