@@ -44,7 +44,7 @@ Hoe een datapunt in een grafiek berekend wordt:
 - Dauwpunt wordt bereken met de formule van Magnus-Tetens.
 """)
 
-st.subheader("Oude data (Davis-archief, aug 2011 - mei 2026)")
+st.subheader("Oude data (Davis-archief, aug 2011 - dec 2025)")
 st.markdown("""
 | | op de PC | online |
 |---|---|---|
@@ -52,7 +52,7 @@ st.markdown("""
 | Ouder | idem | 1 waarde per dag |
 
 - **Bron:** twee WeatherLink-exports, omgezet met `tools/build_history.py`. 2011-2013 om de 30 min, zonder min/max temperatuur en zonnestraling; zonnestraling enkel 2022-2025.
-- **Niet gebruikt:** wind na 27/12/2025 16:00 en regen na 28/12/2025 16:15 (sensoren gaven enkel nullen), temperatuur/vocht/zon van 22-27/05/2026 (onrealistisch). Gat 29/12/2025 - 14/01/2026.
+- **Niet gebruikt:** wind na 27/12/2025 16:00 en regen na 28/12/2025 16:15 (sensoren gaven enkel nullen), alles van januari t/m mei 2026. Het archief stopt op 29/12/2025; de huidige sensor begint in juni 2026.
 - **Geen kalibraties** op de oude data (die gelden vanaf juni 2026).
 - **Windroos** vraagt detaildata en blijft online leeg voor oude maanden.
 

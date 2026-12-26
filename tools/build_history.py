@@ -15,11 +15,13 @@ import pandas as pd
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'streamlit_app'))
 import history  # noqa: E402
 
-# Cleaning (local time). Sensors stopped late 2025 (only zeros after), and the
-# last days of May 2026 have implausible outdoor values.
+# The archive ends with 2025: January - May 2026 of the old station is left out.
+ARCHIVE_END = pd.Timestamp('2026-01-01')
+LIVE_START = pd.Timestamp('2026-06-01').date()  # first day of the LoRaWAN sensor
+
+# Cleaning (local time). Sensors stopped late 2025 (only zeros after).
 WIND_VALID_UNTIL = pd.Timestamp('2025-12-27 16:00')
 RAIN_VALID_UNTIL = pd.Timestamp('2025-12-28 16:15')
-OUTDOOR_INVALID_FROM = pd.Timestamp('2026-05-22 00:00')
 
 COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']
 DEGREES = {name: i * 22.5 for i, name in enumerate(COMPASS)}
@@ -75,9 +77,6 @@ def main(compact_path, tab_path):
     local = d['local']
     d.loc[local > WIND_VALID_UNTIL, ['wind_speed_kmh_avg', 'wind_speed_kmh_max', 'wind_direction']] = np.nan
     d.loc[local > RAIN_VALID_UNTIL, 'rain_mm'] = np.nan
-    d.loc[local >= OUTDOOR_INVALID_FROM,
-          ['sht_temperature_avg', 'sht_temperature_max', 'sht_temperature_min', 'sht_humidity_avg',
-           'light_intensity_avg', 'light_intensity_max']] = np.nan
     d.loc[d['light_intensity_avg'].isna(), 'light_intensity_max'] = np.nan
     for col in ('light_intensity_avg', 'light_intensity_max'):
         d.loc[d[col] < 1, col] = 0
@@ -87,6 +86,7 @@ def main(compact_path, tab_path):
     local = local - pd.to_timedelta(midnight.astype(int), unit='s')
     d['received_at'] = local.dt.tz_localize(
         history.TZ, ambiguous=np.ones(len(d), bool), nonexistent='shift_forward').dt.tz_convert('UTC')
+    d = d[local < ARCHIVE_END]
 
     d = d[['received_at', *history.MEASUREMENT_COLUMNS, 'interval_min']]
     d = d.drop_duplicates().sort_values('received_at', kind='stable').reset_index(drop=True)
@@ -96,6 +96,10 @@ def main(compact_path, tab_path):
     recent = d[d['received_at'] >= pd.Timestamp.now(tz='UTC') - pd.Timedelta(days=365)]
     history.write(d, history.FULL_PATH)
     history.write(recent, history.RECENT_PATH)
+    # Old archive days are rebuilt from scratch; days cleaned out of the sheet stay.
+    days = history.read(history.DAILY_PATH)
+    if not days.empty:
+        history.write(days[history.local_dates(days['received_at']) >= LIVE_START], history.DAILY_PATH)
     history.upsert_daily(history.daily_summary(d))
 
     print(f'rows: {len(compact)} (2011-2013) + {len(tab)} (2014-) -> {len(d)} unique')
