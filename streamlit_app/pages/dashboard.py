@@ -254,7 +254,8 @@ if not time_window_df.empty:
            show_min_line=True, min_line_label="min",
            min_max_df=pressure_filtered_df, min_col='bmp_pressure_avg', max_col='bmp_pressure_avg',
            compare_val=pressure_24h_ago_val, compare_label="24h ago",
-           current_val=df["bmp_pressure_avg"].iloc[-1] / 100 if not df.empty else None)
+           current_val=df["bmp_pressure_avg"].iloc[-1] / 100 if not df.empty else None,
+           metric_extra=lambda hpa: st.markdown(utils.render_pressure_gauge(hpa), unsafe_allow_html=True))
 
  # #--------------------- light intensity -----------------------------
 st.subheader("Light intensity")

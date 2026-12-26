@@ -1838,7 +1838,7 @@ class TimeSeriesDashboardItem:
                              var_name='Variable', value_name='Value')
         return melted, labels, colors
 
-    def plot(self, df, x_col='received_at', height=280, chart_type='line', y_label=None, y_limits=None, format=".1f", show_dots=False, prediction_df=None, prediction_col=None, y_tick_labels=None, min_max_df=None, min_col=None, max_col=None, show_metric=True, compare_val=None, compare_label=None, window_label=None, extra_controls=None, show_max_line=True, max_line_col=None, max_line_label="max", show_min_line=False, min_line_col=None, min_line_label="min", extra_metric_caption=None, current_val=None):
+    def plot(self, df, x_col='received_at', height=280, chart_type='line', y_label=None, y_limits=None, format=".1f", show_dots=False, prediction_df=None, prediction_col=None, y_tick_labels=None, min_max_df=None, min_col=None, max_col=None, show_metric=True, compare_val=None, compare_label=None, window_label=None, extra_controls=None, show_max_line=True, max_line_col=None, max_line_label="max", show_min_line=False, min_line_col=None, min_line_label="min", extra_metric_caption=None, current_val=None, metric_extra=None):
         if df.empty:
             st.warning(f"No data for {self.metric_title}")
             return
@@ -1866,6 +1866,10 @@ class TimeSeriesDashboardItem:
                     captions = [extra_metric_caption] if isinstance(extra_metric_caption, str) else extra_metric_caption
                     for caption in captions:
                         st.caption(caption, unsafe_allow_html=True)
+
+                # Extra widget under the card, gets the shown value
+                if metric_extra is not None:
+                    metric_extra(latest_val)
         else:
             col2 = st.container()
 
@@ -2306,6 +2310,16 @@ def render_overlay_zoom_dialog(df, series_config, x_col='received_at', button_la
 
 
 import math
+
+def render_pressure_gauge(value_hpa):
+    """Barometer gauge, same on Today and Grafieken. Red marker = sea-level standard."""
+    return render_analog_gauge(
+        value_hpa, min_val=970, max_val=1056, unit="hPa",
+        tick_values=[970, 980, 990, 1000, 1010, 1020, 1030, 1040, 1050],
+        marker_value=1013.25, marker_color="#DC2626",
+        width=300, height=225
+    )
+
 
 def render_analog_gauge(value, min_val, max_val, unit="", step=10, label_every=2,
                          track_color="#DBEAFE", fill_color="#2563EB",
