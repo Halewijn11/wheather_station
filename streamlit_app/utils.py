@@ -1875,6 +1875,12 @@ class TimeSeriesDashboardItem:
 
             melted_df, labels, colors = self._prepare_data(df, x_col)
 
+            # All NaN (old periods without this sensor): axis domain would be
+            # [NaN, NaN], browser can't parse that JSON.
+            if not y_limits and melted_df['Value'].isna().all():
+                st.info("Geen metingen in deze periode.")
+                return
+
             # 1. Base Encoding
             # Calculate Y-axis domain
             if y_limits:

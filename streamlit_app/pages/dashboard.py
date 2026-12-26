@@ -306,7 +306,10 @@ else:
             if pd.notna(raw_max):
                 y_max = max(y_max, float(raw_max))
         padding = (y_max - y_min) * 0.1 if y_max != y_min else 1
-        y_domain = [y_min - padding, y_max + padding]
+        # NaN domain breaks the chart's JSON (no light data and TOA off).
+        y_domain = [y_min - padding, y_max + padding] if pd.notna(y_min) else alt.Undefined
+        if time_window_df[[light_avg_col, light_max_col]].isna().all().all():
+            st.caption("Geen lichtmetingen in deze periode.")
 
         color_scale = alt.Scale(domain=color_domain, range=color_range)
 
