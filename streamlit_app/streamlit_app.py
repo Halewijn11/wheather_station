@@ -38,6 +38,11 @@ maandoverzicht_page = st.Page(
     title="Maandoverzicht",
     icon=":material/calendar_month:",
 )
+jaaroverzicht_page = st.Page(
+    "pages/jaaroverzicht.py",
+    title="Jaaroverzicht",
+    icon=":material/date_range:",
+)
 status_page = st.Page(
     "pages/status.py",
     title="Status",
@@ -58,7 +63,7 @@ info_page = st.Page(
 # )
 
 # --- NAVIGATION SETUP [WITHOUT SECTIONS] ---
-pg = st.navigation(pages=[today_page, dashboard_page, regen_page, zon_page, maandoverzicht_page, overlay_page, status_page, info_page])
+pg = st.navigation(pages=[today_page, dashboard_page, regen_page, zon_page, maandoverzicht_page, jaaroverzicht_page, overlay_page, status_page, info_page])
 
 # --- RUN NAVIGATION ---
 pg.run()
