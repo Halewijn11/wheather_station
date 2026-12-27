@@ -41,9 +41,9 @@ with year_col:
 parts = [utils.daily_history_before(df)]
 if not df.empty:
     parts.append(history.daily_summary(df))
-days = pd.concat([p for p in parts if not p.empty], ignore_index=True)
-local = days['received_at'].dt.tz_convert(tz)
-days = days[(local.dt.year == year) & days['sht_temperature_avg'].notna()]
+all_days = pd.concat([p for p in parts if not p.empty], ignore_index=True)
+all_days = all_days[all_days['received_at'].dt.tz_convert(tz).dt.year == year]
+days = all_days[all_days['sht_temperature_avg'].notna()]
 month_of_day = days['received_at'].dt.tz_convert(tz).dt.month
 
 # #--------------------- temperatuur per maand -----------------------------
@@ -134,57 +134,120 @@ for column, name in zip(checks, columns):
 
 if not shown:
     st.info("Vink minstens één reeks aan.")
+else:
+    # Every calendar day between first and last: a missing day stays a gap in the line.
+    # Noon without time zone, so the browser never shifts it to another day.
+    daily = days.set_index(days['received_at'].dt.tz_convert(tz).dt.tz_localize(None).dt.normalize())
+    daily = daily[list(columns.values())].set_axis(list(columns), axis=1)
+    daily = daily.reindex(pd.date_range(daily.index.min(), daily.index.max(), freq='D'))
+    daily.index += pd.Timedelta(hours=12)
+    daily = daily.rename_axis('dag').reset_index()
+    # Line piece number: goes up at each missing day, so no line across a gap
+    missing = daily[list(columns)].isna().all(axis=1)
+    daily = daily.assign(stuk=missing.cumsum())[~missing]
+
+    daily_melted = daily.melt(id_vars=['dag', 'stuk'], value_vars=shown, var_name='Variable', value_name='Value')
+
+    month_names = '[' + ','.join(f"'{m}'" for m in MONTHS) + ']'
+    day_x = alt.X(
+        'dag:T', title=None,
+        scale=alt.Scale(domain=[alt.DateTime(year=year, month=1, date=1),
+                                alt.DateTime(year=year, month=12, date=31, hours=23)]),
+        axis=alt.Axis(tickCount='month', labelExpr=f"{month_names}[month(datum.value)]"),
+    )
+
+    day_colors = {'Max': '#16A34A', 'Gemiddelde': '#2563EB', 'Min': '#DC2626'}
+    day_base = alt.Chart(daily_melted).encode(
+        x=day_x,
+        y=alt.Y('Value:Q', title='°C'),
+        color=alt.Color('Variable:N', title=None, legend=alt.Legend(orient='bottom'),
+                        scale=alt.Scale(domain=shown, range=[day_colors[name] for name in shown])),
+    )
+
+    near_day = alt.selection_point(on='mouseover', nearest=True, fields=['dag'],
+                                   encodings=['x'], empty=False)
+
+    day_selectors = alt.Chart(daily).mark_rule().encode(
+        x=day_x,
+        opacity=alt.value(0),
+        tooltip=[alt.Tooltip('dag:T', title='Datum', format='%d/%m/%Y')]
+                + [alt.Tooltip(f'{name}:Q', format='.1f') for name in shown],
+    ).add_params(near_day)
+
+    day_rules = alt.Chart(daily_melted).mark_rule(color='#A1A6B4', strokeDash=[4, 4]).encode(
+        x=day_x,
+    ).transform_filter(near_day)
+
+    day_points = day_base.mark_point(size=40, filled=True).encode(
+        opacity=alt.condition(near_day, alt.value(1), alt.value(0))
+    )
+
+    day_chart = alt.layer(
+        day_base.mark_line(strokeWidth=1.5).encode(detail='stuk:N'), day_selectors, day_rules, day_points
+    ).properties(width='container', height=350)
+    st.altair_chart(day_chart, use_container_width=True)
+    st.caption("Per dag: het gemiddelde, de hoogste en de laagste meting.")
+
+# #--------------------- regen ------------------------------------------
+rain = all_days[all_days['rain_mm'].notna()]
+rain_date = rain['received_at'].dt.tz_convert(tz).dt.tz_localize(None).dt.normalize()
+
+st.subheader("Regenval per maand")
+if rain.empty:
+    st.info("Geen regendata voor dit jaar.")
     st.stop()
 
-# Every calendar day between first and last: a missing day stays a gap in the line.
-# Noon without time zone, so the browser never shifts it to another day.
-daily = days.set_index(days['received_at'].dt.tz_convert(tz).dt.tz_localize(None).dt.normalize())
-daily = daily[list(columns.values())].set_axis(list(columns), axis=1)
-daily = daily.reindex(pd.date_range(daily.index.min(), daily.index.max(), freq='D'))
-daily.index += pd.Timedelta(hours=12)
-daily = daily.rename_axis('dag').reset_index()
-# Line piece number: goes up at each missing day, so no line across a gap
-missing = daily[list(columns)].isna().all(axis=1)
-daily = daily.assign(stuk=missing.cumsum())[~missing]
+# Same totals as the table on the Regen tab
+rain_grouped = rain.groupby(rain_date.dt.month)['rain_mm']
+rain_months = pd.DataFrame({'mm': rain_grouped.sum(), 'days': rain_grouped.size()})
+rain_months['month'] = [MONTHS[m - 1] for m in rain_months.index]
+rain_months['coverage'] = [f"{n} van {calendar.monthrange(year, m)[1]}" for m, n in rain_months['days'].items()]
+rain_months['status'] = ['Lopende maand' if (year, m) == (now_local.year, now_local.month) else 'Volledige maand'
+                         for m in rain_months.index]
 
-daily_melted = daily.melt(id_vars=['dag', 'stuk'], value_vars=shown, var_name='Variable', value_name='Value')
+month_base = alt.Chart(rain_months).encode(
+    x=alt.X('month:O', title=None, sort=MONTHS, scale=alt.Scale(domain=MONTHS),
+            axis=alt.Axis(labelAngle=0)),
+    y=alt.Y('mm:Q', title='mm'),
+    tooltip=[
+        alt.Tooltip('month:N', title='Maand'),
+        alt.Tooltip('mm:Q', title='mm', format='.1f'),
+        alt.Tooltip('coverage:N', title='Dagen met data'),
+    ],
+)
+month_bars = month_base.mark_bar(cornerRadiusEnd=4).encode(
+    color=alt.Color('status:N', title=None, legend=None,
+                    scale=alt.Scale(domain=['Volledige maand', 'Lopende maand'], range=['#2563EB', '#93C5FD']))
+)
+month_labels = month_base.mark_text(dy=-7, color='#57534E').encode(text=alt.Text('mm:Q', format='.0f'))
+st.altair_chart((month_bars + month_labels).properties(width='container', height=300),
+                use_container_width=True)
+note = f"Totaal {year}: {rain_months['mm'].sum():.1f} mm."
+if 'Lopende maand' in set(rain_months['status']):
+    note += " De lichtblauwe maand loopt nog."
+st.caption(note)
 
+st.subheader("Regenval per dag")
+rain_days = pd.DataFrame({'dag': rain_date + pd.Timedelta(hours=12), 'mm': rain['rain_mm']})
 month_names = '[' + ','.join(f"'{m}'" for m in MONTHS) + ']'
-day_x = alt.X(
+rain_x = alt.X(
     'dag:T', title=None,
     scale=alt.Scale(domain=[alt.DateTime(year=year, month=1, date=1),
-                            alt.DateTime(year=year, month=12, date=31, hours=23)]),
+                            alt.DateTime(year=year, month=12, date=31, hours=23)], padding=0, nice=False),
     axis=alt.Axis(tickCount='month', labelExpr=f"{month_names}[month(datum.value)]"),
 )
+rain_base = alt.Chart(rain_days).encode(x=rain_x)
 
-day_colors = {'Max': '#16A34A', 'Gemiddelde': '#2563EB', 'Min': '#DC2626'}
-day_base = alt.Chart(daily_melted).encode(
-    x=day_x,
-    y=alt.Y('Value:Q', title='°C'),
-    color=alt.Color('Variable:N', title=None, legend=alt.Legend(orient='bottom'),
-                    scale=alt.Scale(domain=shown, range=[day_colors[name] for name in shown])),
-)
-
-near_day = alt.selection_point(on='mouseover', nearest=True, fields=['dag'],
-                               encodings=['x'], empty=False)
-
-day_selectors = alt.Chart(daily).mark_rule().encode(
-    x=day_x,
+# Bars are 2 px wide: hover picks the nearest day instead of the bar itself
+near_rain = alt.selection_point(on='mouseover', nearest=True, fields=['dag'],
+                                encodings=['x'], empty=False)
+rain_selectors = rain_base.mark_rule().encode(
     opacity=alt.value(0),
-    tooltip=[alt.Tooltip('dag:T', title='Datum', format='%d/%m/%Y')]
-            + [alt.Tooltip(f'{name}:Q', format='.1f') for name in shown],
-).add_params(near_day)
+    tooltip=[alt.Tooltip('dag:T', title='Datum', format='%d/%m/%Y'),
+             alt.Tooltip('mm:Q', title='mm', format='.1f')],
+).add_params(near_rain)
+rain_rule = rain_base.mark_rule(color='#A1A6B4', strokeDash=[4, 4]).transform_filter(near_rain)
+rain_bars = rain_base.mark_bar(size=2, color='#2563EB').encode(y=alt.Y('mm:Q', title='mm'))
 
-day_rules = alt.Chart(daily_melted).mark_rule(color='#A1A6B4', strokeDash=[4, 4]).encode(
-    x=day_x,
-).transform_filter(near_day)
-
-day_points = day_base.mark_point(size=40, filled=True).encode(
-    opacity=alt.condition(near_day, alt.value(1), alt.value(0))
-)
-
-day_chart = alt.layer(
-    day_base.mark_line(strokeWidth=1.5).encode(detail='stuk:N'), day_selectors, day_rules, day_points
-).properties(width='container', height=350)
-st.altair_chart(day_chart, use_container_width=True)
-st.caption("Per dag: het gemiddelde, de hoogste en de laagste meting.")
+st.altair_chart(alt.layer(rain_bars, rain_selectors, rain_rule).properties(width='container', height=300),
+                use_container_width=True)
