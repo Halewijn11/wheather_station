@@ -195,59 +195,128 @@ rain_date = rain['received_at'].dt.tz_convert(tz).dt.tz_localize(None).dt.normal
 st.subheader("Regenval per maand")
 if rain.empty:
     st.info("Geen regendata voor dit jaar.")
+else:
+    # Same totals as the table on the Regen tab
+    rain_grouped = rain.groupby(rain_date.dt.month)['rain_mm']
+    rain_months = pd.DataFrame({'mm': rain_grouped.sum(), 'days': rain_grouped.size()})
+    rain_months['month'] = [MONTHS[m - 1] for m in rain_months.index]
+    rain_months['coverage'] = [f"{n} van {calendar.monthrange(year, m)[1]}" for m, n in rain_months['days'].items()]
+    rain_months['status'] = ['Lopende maand' if (year, m) == (now_local.year, now_local.month) else 'Volledige maand'
+                             for m in rain_months.index]
+
+    month_base = alt.Chart(rain_months).encode(
+        x=alt.X('month:O', title=None, sort=MONTHS, scale=alt.Scale(domain=MONTHS),
+                axis=alt.Axis(labelAngle=0)),
+        y=alt.Y('mm:Q', title='mm'),
+        tooltip=[
+            alt.Tooltip('month:N', title='Maand'),
+            alt.Tooltip('mm:Q', title='mm', format='.1f'),
+            alt.Tooltip('coverage:N', title='Dagen met data'),
+        ],
+    )
+    month_bars = month_base.mark_bar(cornerRadiusEnd=4).encode(
+        color=alt.Color('status:N', title=None, legend=None,
+                        scale=alt.Scale(domain=['Volledige maand', 'Lopende maand'], range=['#2563EB', '#93C5FD']))
+    )
+    month_labels = month_base.mark_text(dy=-7, color='#57534E').encode(text=alt.Text('mm:Q', format='.0f'))
+    st.altair_chart((month_bars + month_labels).properties(width='container', height=300),
+                    use_container_width=True)
+    note = f"Totaal {year}: {rain_months['mm'].sum():.1f} mm."
+    if 'Lopende maand' in set(rain_months['status']):
+        note += " De lichtblauwe maand loopt nog."
+    st.caption(note)
+
+    st.subheader("Regenval per dag")
+    rain_days = pd.DataFrame({'dag': rain_date + pd.Timedelta(hours=12), 'mm': rain['rain_mm']})
+    month_names = '[' + ','.join(f"'{m}'" for m in MONTHS) + ']'
+    rain_x = alt.X(
+        'dag:T', title=None,
+        scale=alt.Scale(domain=[alt.DateTime(year=year, month=1, date=1),
+                                alt.DateTime(year=year, month=12, date=31, hours=23)], padding=0, nice=False),
+        axis=alt.Axis(tickCount='month', labelExpr=f"{month_names}[month(datum.value)]"),
+    )
+    rain_base = alt.Chart(rain_days).encode(x=rain_x)
+
+    # Bars are 2 px wide: hover picks the nearest day instead of the bar itself
+    near_rain = alt.selection_point(on='mouseover', nearest=True, fields=['dag'],
+                                    encodings=['x'], empty=False)
+    rain_selectors = rain_base.mark_rule().encode(
+        opacity=alt.value(0),
+        tooltip=[alt.Tooltip('dag:T', title='Datum', format='%d/%m/%Y'),
+                 alt.Tooltip('mm:Q', title='mm', format='.1f')],
+    ).add_params(near_rain)
+    rain_rule = rain_base.mark_rule(color='#A1A6B4', strokeDash=[4, 4]).transform_filter(near_rain)
+    rain_bars = rain_base.mark_bar(size=2, color='#2563EB').encode(y=alt.Y('mm:Q', title='mm'))
+
+    st.altair_chart(alt.layer(rain_bars, rain_selectors, rain_rule).properties(width='container', height=300),
+                    use_container_width=True)
+
+# #--------------------- zon --------------------------------------------
+# Irradiation per day = mean light intensity x measured minutes, as on the Zon tab
+light = all_days[all_days['light_intensity_avg'].notna()]
+light_date = light['received_at'].dt.tz_convert(tz).dt.tz_localize(None).dt.normalize()
+
+st.subheader("Zonneschijn per maand")
+if light.empty:
+    st.info("Geen lichtmetingen voor dit jaar.")
     st.stop()
 
-# Same totals as the table on the Regen tab
-rain_grouped = rain.groupby(rain_date.dt.month)['rain_mm']
-rain_months = pd.DataFrame({'mm': rain_grouped.sum(), 'days': rain_grouped.size()})
-rain_months['month'] = [MONTHS[m - 1] for m in rain_months.index]
-rain_months['coverage'] = [f"{n} van {calendar.monthrange(year, m)[1]}" for m, n in rain_months['days'].items()]
-rain_months['status'] = ['Lopende maand' if (year, m) == (now_local.year, now_local.month) else 'Volledige maand'
-                         for m in rain_months.index]
+sun_kwh = light['light_intensity_avg'] * light['interval_min'].fillna(5) / 60 / 1000
 
-month_base = alt.Chart(rain_months).encode(
+sun_grouped = sun_kwh.groupby(light_date.dt.month)
+sun_months = pd.DataFrame({'kwh': sun_grouped.sum(), 'days': sun_grouped.size()})
+sun_months['month'] = [MONTHS[m - 1] for m in sun_months.index]
+sun_months['coverage'] = [f"{n} van {calendar.monthrange(year, m)[1]}" for m, n in sun_months['days'].items()]
+sun_months['status'] = ['Lopende maand' if (year, m) == (now_local.year, now_local.month) else 'Volledige maand'
+                        for m in sun_months.index]
+
+sun_base = alt.Chart(sun_months).encode(
     x=alt.X('month:O', title=None, sort=MONTHS, scale=alt.Scale(domain=MONTHS),
             axis=alt.Axis(labelAngle=0)),
-    y=alt.Y('mm:Q', title='mm'),
+    y=alt.Y('kwh:Q', title='kWh/m²'),
     tooltip=[
         alt.Tooltip('month:N', title='Maand'),
-        alt.Tooltip('mm:Q', title='mm', format='.1f'),
+        alt.Tooltip('kwh:Q', title='kWh/m²', format='.1f'),
         alt.Tooltip('coverage:N', title='Dagen met data'),
     ],
 )
-month_bars = month_base.mark_bar(cornerRadiusEnd=4).encode(
+sun_bars = sun_base.mark_bar(cornerRadiusEnd=4).encode(
     color=alt.Color('status:N', title=None, legend=None,
-                    scale=alt.Scale(domain=['Volledige maand', 'Lopende maand'], range=['#2563EB', '#93C5FD']))
+                    scale=alt.Scale(domain=['Volledige maand', 'Lopende maand'], range=['#F59E0B', '#FDE68A']))
 )
-month_labels = month_base.mark_text(dy=-7, color='#57534E').encode(text=alt.Text('mm:Q', format='.0f'))
-st.altair_chart((month_bars + month_labels).properties(width='container', height=300),
+sun_labels = sun_base.mark_text(dy=-7, color='#57534E').encode(text=alt.Text('kwh:Q', format='.0f'))
+st.altair_chart((sun_bars + sun_labels).properties(width='container', height=300),
                 use_container_width=True)
-note = f"Totaal {year}: {rain_months['mm'].sum():.1f} mm."
-if 'Lopende maand' in set(rain_months['status']):
-    note += " De lichtblauwe maand loopt nog."
-st.caption(note)
+note = f"Zonne-instraling {year}: {sun_months['kwh'].sum():.0f} kWh/m²."
+if 'Lopende maand' in set(sun_months['status']):
+    note += " De lichtgele maand loopt nog."
+st.caption(note + " Schatting op basis van de lichtsensor.")
+# A low bar can just be a month with days missing
+sun_incomplete = [f"{MONTHS[m - 1]} ({n} d)" for m, n in sun_months['days'].items()
+                  if n < calendar.monthrange(year, m)[1]]
+if sun_incomplete:
+    st.caption("Onvolledige maanden: " + ", ".join(sun_incomplete) + ".")
 
-st.subheader("Regenval per dag")
-rain_days = pd.DataFrame({'dag': rain_date + pd.Timedelta(hours=12), 'mm': rain['rain_mm']})
+st.subheader("Zonneschijn per dag")
+light_days = pd.DataFrame({'dag': light_date + pd.Timedelta(hours=12), 'kwh': sun_kwh})
 month_names = '[' + ','.join(f"'{m}'" for m in MONTHS) + ']'
-rain_x = alt.X(
+light_x = alt.X(
     'dag:T', title=None,
     scale=alt.Scale(domain=[alt.DateTime(year=year, month=1, date=1),
                             alt.DateTime(year=year, month=12, date=31, hours=23)], padding=0, nice=False),
     axis=alt.Axis(tickCount='month', labelExpr=f"{month_names}[month(datum.value)]"),
 )
-rain_base = alt.Chart(rain_days).encode(x=rain_x)
+light_base = alt.Chart(light_days).encode(x=light_x)
 
-# Bars are 2 px wide: hover picks the nearest day instead of the bar itself
-near_rain = alt.selection_point(on='mouseover', nearest=True, fields=['dag'],
-                                encodings=['x'], empty=False)
-rain_selectors = rain_base.mark_rule().encode(
+near_light = alt.selection_point(on='mouseover', nearest=True, fields=['dag'],
+                                 encodings=['x'], empty=False)
+light_selectors = light_base.mark_rule().encode(
     opacity=alt.value(0),
     tooltip=[alt.Tooltip('dag:T', title='Datum', format='%d/%m/%Y'),
-             alt.Tooltip('mm:Q', title='mm', format='.1f')],
-).add_params(near_rain)
-rain_rule = rain_base.mark_rule(color='#A1A6B4', strokeDash=[4, 4]).transform_filter(near_rain)
-rain_bars = rain_base.mark_bar(size=2, color='#2563EB').encode(y=alt.Y('mm:Q', title='mm'))
+             alt.Tooltip('kwh:Q', title='kWh/m²', format='.2f')],
+).add_params(near_light)
+light_rule = light_base.mark_rule(color='#A1A6B4', strokeDash=[4, 4]).transform_filter(near_light)
+light_bars = light_base.mark_bar(size=2, color='#F59E0B').encode(y=alt.Y('kwh:Q', title='kWh/m²'))
 
-st.altair_chart(alt.layer(rain_bars, rain_selectors, rain_rule).properties(width='container', height=300),
+st.altair_chart(alt.layer(light_bars, light_selectors, light_rule).properties(width='container', height=300),
                 use_container_width=True)
