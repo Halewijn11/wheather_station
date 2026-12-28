@@ -779,6 +779,71 @@ def render_overview_table(data, first_day, last_day, rain_mm):
     st.caption("Gem bij Zon telt enkel metingen > 1 W/m² mee, zodat de nacht (0 W/m²) het gemiddelde niet omlaag trekt.")
 
 
+DUTCH_MONTHS = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec']
+
+
+def render_daily_minmax_chart(days, year, column, unit, key, alt_text, zero=True, on=None):
+    """
+    Mean, max and min per day of `column` over one year, a checkbox per line.
+    days: one row per day (daily summary columns). Missing days stay gaps.
+    zero=False: y axis need not include 0 (pressure).
+    on: lines ticked at first (all when None).
+    """
+    columns = {'Gemiddelde': column, 'Max': f'{column}_daymax', 'Min': f'{column}_daymin'}
+    colors = {'Max': '#16A34A', 'Gemiddelde': '#2563EB', 'Min': '#DC2626'}
+
+    with st.container(horizontal=True):
+        shown = [name for name in columns if st.checkbox(name, value=on is None or name in on, key=f"{key}_{name}")]
+    if not shown:
+        st.info("Vink minstens één reeks aan.")
+        return
+
+    # Every calendar day between first and last: a missing day stays a gap in the line.
+    # Noon without time zone, so the browser never shifts it to another day.
+    days = days[days[column].notna()]
+    local_day = days['received_at'].dt.tz_convert('Europe/Brussels').dt.tz_localize(None).dt.normalize()
+    daily = days.set_index(local_day)[list(columns.values())].set_axis(list(columns), axis=1)
+    daily = daily.reindex(pd.date_range(daily.index.min(), daily.index.max(), freq='D'))
+    daily.index += pd.Timedelta(hours=12)
+    daily = daily.rename_axis('dag').reset_index()
+    # Line piece number: goes up at each missing day, so no line across a gap
+    missing = daily[list(columns)].isna().all(axis=1)
+    daily = daily.assign(stuk=missing.cumsum())[~missing]
+    melted = daily.melt(id_vars=['dag', 'stuk'], value_vars=shown, var_name='Variable', value_name='Value')
+
+    month_names = '[' + ','.join(f"'{m}'" for m in DUTCH_MONTHS) + ']'
+    x = alt.X(
+        'dag:T', title=None,
+        scale=alt.Scale(domain=[alt.DateTime(year=year, month=1, date=1),
+                                alt.DateTime(year=year, month=12, date=31, hours=23)]),
+        axis=alt.Axis(tickCount='month', labelExpr=f"{month_names}[month(datum.value)]"),
+    )
+    base = alt.Chart(melted).encode(
+        x=x,
+        y=alt.Y('Value:Q', title=unit, scale=alt.Scale(zero=zero)),
+        color=alt.Color('Variable:N', title=None, legend=alt.Legend(orient='bottom'),
+                        scale=alt.Scale(domain=shown, range=[colors[name] for name in shown])),
+    )
+
+    near = alt.selection_point(on='mouseover', nearest=True, fields=['dag'], encodings=['x'], empty=False)
+    selectors = alt.Chart(daily).mark_rule().encode(
+        x=x,
+        opacity=alt.value(0),
+        tooltip=[alt.Tooltip('dag:T', title='Datum', format='%d/%m/%Y')]
+                + [alt.Tooltip(f'{name}:Q', format='.1f') for name in shown],
+    ).add_params(near)
+    rules = alt.Chart(melted).mark_rule(color='#A1A6B4', strokeDash=[4, 4]).encode(x=x).transform_filter(near)
+    points = base.mark_point(size=40, filled=True).encode(
+        opacity=alt.condition(near, alt.value(1), alt.value(0))
+    )
+
+    chart = alt.layer(
+        base.mark_line(strokeWidth=1.5).encode(detail='stuk:N'), selectors, rules, points
+    ).properties(height=350)
+    st.altair_chart(chart, width='stretch', alt=alt_text)
+    st.caption("Per dag: het gemiddelde, de hoogste en de laagste meting.")
+
+
 def filter_data(df, window_hours=1, mode='live'):
     if df.empty:
         return df

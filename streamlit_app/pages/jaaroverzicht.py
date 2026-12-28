@@ -9,7 +9,7 @@ import calendar
 from datetime import date, datetime
 from streamlit_autorefresh import st_autorefresh
 
-MONTHS = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec']
+MONTHS = utils.DUTCH_MONTHS
 
 st.set_page_config(layout="wide")
 st.title("Jaaroverzicht")
@@ -124,74 +124,22 @@ utils.render_overview_table(all_days, date(year, 1, 1), date(year, 12, 31), all_
 
 # #--------------------- temperatuur per dag -----------------------------
 st.subheader("Temperatuur per dag")
+utils.render_daily_minmax_chart(
+    days, year, 'sht_temperature_avg', '°C', key="jaaroverzicht_dag",
+    alt_text=f"Temperatuur per dag in {year}: gemiddelde, max en min")
 
-columns = {
-    'Gemiddelde': 'sht_temperature_avg',
-    'Max': 'sht_temperature_avg_daymax',
-    'Min': 'sht_temperature_avg_daymin',
-}
-checks = st.columns([1, 1, 1, 3])
-shown = []
-for column, name in zip(checks, columns):
-    with column:
-        if st.checkbox(name, value=True, key=f"jaaroverzicht_dag_{name}"):
-            shown.append(name)
-
-if not shown:
-    st.info("Vink minstens één reeks aan.")
+# #--------------------- luchtdruk per dag -------------------------------
+st.subheader("Luchtdruk per dag")
+pressure_days = all_days.copy()
+for col in ('bmp_pressure_avg', 'bmp_pressure_avg_daymax', 'bmp_pressure_avg_daymin'):
+    pressure_days[col] = pressure_days[col] / 100  # Pa -> hPa
+if pressure_days['bmp_pressure_avg'].isna().all():
+    st.info("Geen luchtdrukmetingen voor dit jaar.")
 else:
-    # Every calendar day between first and last: a missing day stays a gap in the line.
-    # Noon without time zone, so the browser never shifts it to another day.
-    daily = days.set_index(days['received_at'].dt.tz_convert(tz).dt.tz_localize(None).dt.normalize())
-    daily = daily[list(columns.values())].set_axis(list(columns), axis=1)
-    daily = daily.reindex(pd.date_range(daily.index.min(), daily.index.max(), freq='D'))
-    daily.index += pd.Timedelta(hours=12)
-    daily = daily.rename_axis('dag').reset_index()
-    # Line piece number: goes up at each missing day, so no line across a gap
-    missing = daily[list(columns)].isna().all(axis=1)
-    daily = daily.assign(stuk=missing.cumsum())[~missing]
-
-    daily_melted = daily.melt(id_vars=['dag', 'stuk'], value_vars=shown, var_name='Variable', value_name='Value')
-
-    month_names = '[' + ','.join(f"'{m}'" for m in MONTHS) + ']'
-    day_x = alt.X(
-        'dag:T', title=None,
-        scale=alt.Scale(domain=[alt.DateTime(year=year, month=1, date=1),
-                                alt.DateTime(year=year, month=12, date=31, hours=23)]),
-        axis=alt.Axis(tickCount='month', labelExpr=f"{month_names}[month(datum.value)]"),
-    )
-
-    day_colors = {'Max': '#16A34A', 'Gemiddelde': '#2563EB', 'Min': '#DC2626'}
-    day_base = alt.Chart(daily_melted).encode(
-        x=day_x,
-        y=alt.Y('Value:Q', title='°C'),
-        color=alt.Color('Variable:N', title=None, legend=alt.Legend(orient='bottom'),
-                        scale=alt.Scale(domain=shown, range=[day_colors[name] for name in shown])),
-    )
-
-    near_day = alt.selection_point(on='mouseover', nearest=True, fields=['dag'],
-                                   encodings=['x'], empty=False)
-
-    day_selectors = alt.Chart(daily).mark_rule().encode(
-        x=day_x,
-        opacity=alt.value(0),
-        tooltip=[alt.Tooltip('dag:T', title='Datum', format='%d/%m/%Y')]
-                + [alt.Tooltip(f'{name}:Q', format='.1f') for name in shown],
-    ).add_params(near_day)
-
-    day_rules = alt.Chart(daily_melted).mark_rule(color='#A1A6B4', strokeDash=[4, 4]).encode(
-        x=day_x,
-    ).transform_filter(near_day)
-
-    day_points = day_base.mark_point(size=40, filled=True).encode(
-        opacity=alt.condition(near_day, alt.value(1), alt.value(0))
-    )
-
-    day_chart = alt.layer(
-        day_base.mark_line(strokeWidth=1.5).encode(detail='stuk:N'), day_selectors, day_rules, day_points
-    ).properties(width='container', height=350)
-    st.altair_chart(day_chart, use_container_width=True)
-    st.caption("Per dag: het gemiddelde, de hoogste en de laagste meting.")
+    utils.render_daily_minmax_chart(
+        pressure_days, year, 'bmp_pressure_avg', 'hPa', key="jaaroverzicht_druk",
+        alt_text=f"Luchtdruk per dag in {year}", zero=False,
+        on=['Gemiddelde'])  # max and min nearly cover each other
 
 # #--------------------- regen ------------------------------------------
 rain = all_days[all_days['rain_mm'].notna()]
