@@ -117,11 +117,6 @@ with st.expander("Cijfers"):
     table.columns.name = None
     st.dataframe(table.style.format('{:.1f}'), use_container_width=True)
 
-# #--------------------- overzichtstabel -----------------------------
-st.subheader(f"Overzicht {year}")
-# One row per day, so every day counts once in the average
-utils.render_overview_table(all_days, date(year, 1, 1), date(year, 12, 31), all_days['rain_mm'].sum())
-
 # #--------------------- temperatuur per dag -----------------------------
 st.subheader("Temperatuur per dag")
 utils.render_daily_minmax_chart(
@@ -212,64 +207,68 @@ light_date = light['received_at'].dt.tz_convert(tz).dt.tz_localize(None).dt.norm
 st.subheader("Zonneschijn per maand")
 if light.empty:
     st.info("Geen lichtmetingen voor dit jaar.")
-    st.stop()
+else:
+    sun_kwh = light['light_intensity_avg'] * light['interval_min'].fillna(5) / 60 / 1000
 
-sun_kwh = light['light_intensity_avg'] * light['interval_min'].fillna(5) / 60 / 1000
+    sun_grouped = sun_kwh.groupby(light_date.dt.month)
+    sun_months = pd.DataFrame({'kwh': sun_grouped.sum(), 'days': sun_grouped.size()})
+    sun_months['month'] = [MONTHS[m - 1] for m in sun_months.index]
+    sun_months['coverage'] = [f"{n} van {calendar.monthrange(year, m)[1]}" for m, n in sun_months['days'].items()]
+    sun_months['status'] = ['Lopende maand' if (year, m) == (now_local.year, now_local.month) else 'Volledige maand'
+                            for m in sun_months.index]
 
-sun_grouped = sun_kwh.groupby(light_date.dt.month)
-sun_months = pd.DataFrame({'kwh': sun_grouped.sum(), 'days': sun_grouped.size()})
-sun_months['month'] = [MONTHS[m - 1] for m in sun_months.index]
-sun_months['coverage'] = [f"{n} van {calendar.monthrange(year, m)[1]}" for m, n in sun_months['days'].items()]
-sun_months['status'] = ['Lopende maand' if (year, m) == (now_local.year, now_local.month) else 'Volledige maand'
-                        for m in sun_months.index]
+    sun_base = alt.Chart(sun_months).encode(
+        x=alt.X('month:O', title=None, sort=MONTHS, scale=alt.Scale(domain=MONTHS),
+                axis=alt.Axis(labelAngle=0)),
+        y=alt.Y('kwh:Q', title='kWh/m²'),
+        tooltip=[
+            alt.Tooltip('month:N', title='Maand'),
+            alt.Tooltip('kwh:Q', title='kWh/m²', format='.1f'),
+            alt.Tooltip('coverage:N', title='Dagen met data'),
+        ],
+    )
+    sun_bars = sun_base.mark_bar(cornerRadiusEnd=4).encode(
+        color=alt.Color('status:N', title=None, legend=None,
+                        scale=alt.Scale(domain=['Volledige maand', 'Lopende maand'], range=['#F59E0B', '#FDE68A']))
+    )
+    sun_labels = sun_base.mark_text(dy=-7, color='#57534E').encode(text=alt.Text('kwh:Q', format='.0f'))
+    st.altair_chart((sun_bars + sun_labels).properties(width='container', height=300),
+                    use_container_width=True)
+    note = f"Zonne-instraling {year}: {sun_months['kwh'].sum():.0f} kWh/m²."
+    if 'Lopende maand' in set(sun_months['status']):
+        note += " De lichtgele maand loopt nog."
+    st.caption(note + " Schatting op basis van de lichtsensor.")
+    # A low bar can just be a month with days missing
+    sun_incomplete = [f"{MONTHS[m - 1]} ({n} d)" for m, n in sun_months['days'].items()
+                      if n < calendar.monthrange(year, m)[1]]
+    if sun_incomplete:
+        st.caption("Onvolledige maanden: " + ", ".join(sun_incomplete) + ".")
 
-sun_base = alt.Chart(sun_months).encode(
-    x=alt.X('month:O', title=None, sort=MONTHS, scale=alt.Scale(domain=MONTHS),
-            axis=alt.Axis(labelAngle=0)),
-    y=alt.Y('kwh:Q', title='kWh/m²'),
-    tooltip=[
-        alt.Tooltip('month:N', title='Maand'),
-        alt.Tooltip('kwh:Q', title='kWh/m²', format='.1f'),
-        alt.Tooltip('coverage:N', title='Dagen met data'),
-    ],
-)
-sun_bars = sun_base.mark_bar(cornerRadiusEnd=4).encode(
-    color=alt.Color('status:N', title=None, legend=None,
-                    scale=alt.Scale(domain=['Volledige maand', 'Lopende maand'], range=['#F59E0B', '#FDE68A']))
-)
-sun_labels = sun_base.mark_text(dy=-7, color='#57534E').encode(text=alt.Text('kwh:Q', format='.0f'))
-st.altair_chart((sun_bars + sun_labels).properties(width='container', height=300),
-                use_container_width=True)
-note = f"Zonne-instraling {year}: {sun_months['kwh'].sum():.0f} kWh/m²."
-if 'Lopende maand' in set(sun_months['status']):
-    note += " De lichtgele maand loopt nog."
-st.caption(note + " Schatting op basis van de lichtsensor.")
-# A low bar can just be a month with days missing
-sun_incomplete = [f"{MONTHS[m - 1]} ({n} d)" for m, n in sun_months['days'].items()
-                  if n < calendar.monthrange(year, m)[1]]
-if sun_incomplete:
-    st.caption("Onvolledige maanden: " + ", ".join(sun_incomplete) + ".")
+    st.subheader("Zonneschijn per dag")
+    light_days = pd.DataFrame({'dag': light_date + pd.Timedelta(hours=12), 'kwh': sun_kwh})
+    month_names = '[' + ','.join(f"'{m}'" for m in MONTHS) + ']'
+    light_x = alt.X(
+        'dag:T', title=None,
+        scale=alt.Scale(domain=[alt.DateTime(year=year, month=1, date=1),
+                                alt.DateTime(year=year, month=12, date=31, hours=23)], padding=0, nice=False),
+        axis=alt.Axis(tickCount='month', labelExpr=f"{month_names}[month(datum.value)]"),
+    )
+    light_base = alt.Chart(light_days).encode(x=light_x)
 
-st.subheader("Zonneschijn per dag")
-light_days = pd.DataFrame({'dag': light_date + pd.Timedelta(hours=12), 'kwh': sun_kwh})
-month_names = '[' + ','.join(f"'{m}'" for m in MONTHS) + ']'
-light_x = alt.X(
-    'dag:T', title=None,
-    scale=alt.Scale(domain=[alt.DateTime(year=year, month=1, date=1),
-                            alt.DateTime(year=year, month=12, date=31, hours=23)], padding=0, nice=False),
-    axis=alt.Axis(tickCount='month', labelExpr=f"{month_names}[month(datum.value)]"),
-)
-light_base = alt.Chart(light_days).encode(x=light_x)
+    near_light = alt.selection_point(on='mouseover', nearest=True, fields=['dag'],
+                                     encodings=['x'], empty=False)
+    light_selectors = light_base.mark_rule().encode(
+        opacity=alt.value(0),
+        tooltip=[alt.Tooltip('dag:T', title='Datum', format='%d/%m/%Y'),
+                 alt.Tooltip('kwh:Q', title='kWh/m²', format='.2f')],
+    ).add_params(near_light)
+    light_rule = light_base.mark_rule(color='#A1A6B4', strokeDash=[4, 4]).transform_filter(near_light)
+    light_bars = light_base.mark_bar(size=2, color='#F59E0B').encode(y=alt.Y('kwh:Q', title='kWh/m²'))
 
-near_light = alt.selection_point(on='mouseover', nearest=True, fields=['dag'],
-                                 encodings=['x'], empty=False)
-light_selectors = light_base.mark_rule().encode(
-    opacity=alt.value(0),
-    tooltip=[alt.Tooltip('dag:T', title='Datum', format='%d/%m/%Y'),
-             alt.Tooltip('kwh:Q', title='kWh/m²', format='.2f')],
-).add_params(near_light)
-light_rule = light_base.mark_rule(color='#A1A6B4', strokeDash=[4, 4]).transform_filter(near_light)
-light_bars = light_base.mark_bar(size=2, color='#F59E0B').encode(y=alt.Y('kwh:Q', title='kWh/m²'))
+    st.altair_chart(alt.layer(light_bars, light_selectors, light_rule).properties(width='container', height=300),
+                    use_container_width=True)
 
-st.altair_chart(alt.layer(light_bars, light_selectors, light_rule).properties(width='container', height=300),
-                use_container_width=True)
+# #--------------------- overzichtstabel -----------------------------
+st.subheader(f"Overzicht {year}")
+# One row per day, so every day counts once in the average
+utils.render_overview_table(all_days, date(year, 1, 1), date(year, 12, 31), all_days['rain_mm'].sum())
