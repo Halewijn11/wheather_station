@@ -5,7 +5,7 @@ import utils
 import os
 import pytz
 import calendar
-from datetime import datetime
+from datetime import date, datetime
 from streamlit_autorefresh import st_autorefresh
 
 st.set_page_config(layout="wide")
@@ -117,63 +117,11 @@ else:
     # #--------------------- overzichtstabel -----------------------------
     st.subheader(f"Overzicht {calendar.month_name[selected_month]} {selected_year}")
 
-    pressure_df = month_data.copy()
-    if not pressure_df.empty:
-        for col in pressure_df.columns:
-            if col.startswith("bmp_pressure_avg"):
-                pressure_df[col] = pressure_df[col] / 100
-
-    dew_point_df = month_data.copy()
-    if not dew_point_df.empty:
-        dew_point_df["dew_point_avg"] = utils.compute_dew_point_series(
-            dew_point_df["sht_temperature_avg"], dew_point_df["sht_humidity_avg"]
-        )
-
-    # (label, source df, column, unit, show_gem, show_min, mean_min_threshold)
-    rows_config = [
-        ("Temperatuur", month_data, "sht_temperature_avg", "°C", True, True, None),
-        ("Dauwpunt", dew_point_df, "dew_point_avg", "°C", True, True, None),
-        ("Luchtvochtigheid", month_data, "sht_humidity_avg", "%", True, True, None),
-        ("Luchtdruk", pressure_df, "bmp_pressure_avg", "hPa", True, True, None),
-        ("Zon", month_data, "light_intensity_avg", "W/m²", True, False, 1),
-        ("Wind", month_data, "wind_speed_kmh_avg", "km/h", True, False, None),
-        ("Windstoot", month_data, "wind_speed_kmh_max", "km/h", False, False, None),
-    ]
-
-    table_rows = []
-    for label, source_df, col, unit, show_gem, show_min, mean_min_threshold in rows_config:
-        stats = utils.compute_monthly_stats(
-            source_df, selected_year, selected_month, col, mean_min_threshold=mean_min_threshold
-        )
-        max_str = f"{stats['max']:.1f} {unit} ({stats['max_date'].strftime('%d-%m')})" if stats['max'] is not None else "-"
-        min_str = (
-            f"{stats['min']:.1f} {unit} ({stats['min_date'].strftime('%d-%m')})"
-            if show_min and stats['min'] is not None else "-"
-        )
-        row = {
-            "Sensor": label,
-            "Gem": f"{stats['mean']:.1f} {unit}" if show_gem and stats['mean'] is not None else "-",
-            "Max": max_str,
-            "Min": min_str,
-        }
-        table_rows.append(row)
-
     daily_rain = utils.compute_daily_rain(month_data, selected_year, selected_month)
-    table_rows.append({
-        "Sensor": "Neerslag totaal",
-        "Gem": f"{daily_rain['rain_mm'].sum():.1f} mm",
-        "Max": "-",
-        "Min": "-",
-    })
-
-    table_df = pd.DataFrame(table_rows).set_index("Sensor")
-    table_df.index.name = None
-    styled_table = table_df.style.set_table_styles([
-        {'selector': 'th, td', 'props': [('border', '2px solid #d3d2ca')]},
-        {'selector': 'th', 'props': [('background-color', '#ecebe3')]},
-    ])
-    st.table(styled_table)
-    st.caption("Gem bij Zon telt enkel metingen > 1 W/m² mee, zodat de nacht (0 W/m²) het gemiddelde niet omlaag trekt.")
+    utils.render_overview_table(
+        month_data, date(selected_year, selected_month, 1),
+        date(selected_year, selected_month, calendar.monthrange(selected_year, selected_month)[1]),
+        daily_rain['rain_mm'].sum())
 
     # #--------------------- windroos -----------------------------
     st.subheader("Windroos")

@@ -680,9 +680,15 @@ def compute_daily_temperature_stats(df, year, month, avg_col='sht_temperature_av
 
 
 def compute_monthly_stats(df, year, month, col, mean_min_threshold=None):
+    """compute_period_stats for one calendar month."""
+    return compute_period_stats(df, date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1]),
+                                col, mean_min_threshold)
+
+
+def compute_period_stats(df, first_day, last_day, col, mean_min_threshold=None):
     """
     Mean, max and min of `col` (typically an *_avg column) across all
-    records in the given year/month (Europe/Brussels local), plus the
+    records from first_day to last_day (Europe/Brussels local), plus the
     local date each of the max/min occurred on. Returns a dict with keys
     mean, max, max_date, min, min_date - all None if there's no data.
 
@@ -691,9 +697,6 @@ def compute_monthly_stats(df, year, month, col, mean_min_threshold=None):
     from dragging the average down) - max/min still use all rows.
     """
     tz = pytz.timezone('Europe/Brussels')
-    days_in_month = calendar.monthrange(year, month)[1]
-    month_start = pd.Timestamp(year, month, 1).date()
-    month_end = pd.Timestamp(year, month, days_in_month).date()
 
     empty_result = {'mean': None, 'max': None, 'max_date': None, 'min': None, 'min_date': None}
     if df.empty or col not in df.columns:
@@ -701,7 +704,7 @@ def compute_monthly_stats(df, year, month, col, mean_min_threshold=None):
 
     work = df.dropna(subset=['received_at', col]).copy()
     work['local_date'] = work['received_at'].dt.tz_convert(tz).dt.date
-    work = work[(work['local_date'] >= month_start) & (work['local_date'] <= month_end)]
+    work = work[(work['local_date'] >= first_day) & (work['local_date'] <= last_day)]
     if work.empty:
         return empty_result
 
@@ -723,6 +726,57 @@ def compute_monthly_stats(df, year, month, col, mean_min_threshold=None):
         'min': float(lows.loc[min_idx]),
         'min_date': work.loc[min_idx, 'local_date'],
     }
+
+
+def render_overview_table(data, first_day, last_day, rain_mm):
+    """Gem/Max/Min per sensor over a period, as on Maandoverzicht and Jaaroverzicht."""
+    pressure_df = data.copy()
+    for col in pressure_df.columns:
+        if col.startswith("bmp_pressure_avg"):
+            pressure_df[col] = pressure_df[col] / 100
+
+    dew_point_df = data.copy()
+    if not dew_point_df.empty:
+        dew_point_df["dew_point_avg"] = compute_dew_point_series(
+            dew_point_df["sht_temperature_avg"], dew_point_df["sht_humidity_avg"]
+        )
+
+    # (label, source df, column, unit, show_gem, show_min, mean_min_threshold)
+    rows_config = [
+        ("Temperatuur", data, "sht_temperature_avg", "°C", True, True, None),
+        ("Dauwpunt", dew_point_df, "dew_point_avg", "°C", True, True, None),
+        ("Luchtvochtigheid", data, "sht_humidity_avg", "%", True, True, None),
+        ("Luchtdruk", pressure_df, "bmp_pressure_avg", "hPa", True, True, None),
+        ("Zon", data, "light_intensity_avg", "W/m²", True, False, 1),
+        ("Wind", data, "wind_speed_kmh_avg", "km/h", True, False, None),
+        ("Windstoot", data, "wind_speed_kmh_max", "km/h", False, False, None),
+    ]
+
+    table_rows = []
+    for label, source_df, col, unit, show_gem, show_min, mean_min_threshold in rows_config:
+        stats = compute_period_stats(source_df, first_day, last_day, col, mean_min_threshold=mean_min_threshold)
+        max_str = f"{stats['max']:.1f} {unit} ({stats['max_date'].strftime('%d-%m')})" if stats['max'] is not None else "-"
+        min_str = (
+            f"{stats['min']:.1f} {unit} ({stats['min_date'].strftime('%d-%m')})"
+            if show_min and stats['min'] is not None else "-"
+        )
+        table_rows.append({
+            "Sensor": label,
+            "Gem": f"{stats['mean']:.1f} {unit}" if show_gem and stats['mean'] is not None else "-",
+            "Max": max_str,
+            "Min": min_str,
+        })
+
+    table_rows.append({"Sensor": "Neerslag totaal", "Gem": f"{rain_mm:.1f} mm", "Max": "-", "Min": "-"})
+
+    table_df = pd.DataFrame(table_rows).set_index("Sensor")
+    table_df.index.name = None
+    styled_table = table_df.style.set_table_styles([
+        {'selector': 'th, td', 'props': [('border', '2px solid #d3d2ca')]},
+        {'selector': 'th', 'props': [('background-color', '#ecebe3')]},
+    ])
+    st.table(styled_table)
+    st.caption("Gem bij Zon telt enkel metingen > 1 W/m² mee, zodat de nacht (0 W/m²) het gemiddelde niet omlaag trekt.")
 
 
 def filter_data(df, window_hours=1, mode='live'):

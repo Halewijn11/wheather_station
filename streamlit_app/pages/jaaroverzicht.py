@@ -6,7 +6,7 @@ import history
 import os
 import pytz
 import calendar
-from datetime import datetime
+from datetime import date, datetime
 from streamlit_autorefresh import st_autorefresh
 
 MONTHS = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec']
@@ -116,6 +116,11 @@ with st.expander("Cijfers"):
     table = monthly.set_index('month')[series].T
     table.columns.name = None
     st.dataframe(table.style.format('{:.1f}'), use_container_width=True)
+
+# #--------------------- overzichtstabel -----------------------------
+st.subheader(f"Overzicht {year}")
+# One row per day, so every day counts once in the average
+utils.render_overview_table(all_days, date(year, 1, 1), date(year, 12, 31), all_days['rain_mm'].sum())
 
 # #--------------------- temperatuur per dag -----------------------------
 st.subheader("Temperatuur per dag")
