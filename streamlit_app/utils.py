@@ -24,6 +24,7 @@ from pandas.tseries.frequencies import to_offset
 CUSTOM_RANGE_LABEL = "Custom Range"
 SPECIFIC_MONTH_LABEL = "Specific Month"
 SPECIFIC_DAY_LABEL = "Specific Day"
+SPECIFIC_YEAR_LABEL = "Specific Year"
 TIME_OPTIONS = [
     "Last Hour",
     "Last 24 Hours",
@@ -33,6 +34,7 @@ TIME_OPTIONS = [
     "This Month",
     SPECIFIC_DAY_LABEL,
     SPECIFIC_MONTH_LABEL,
+    SPECIFIC_YEAR_LABEL,
     CUSTOM_RANGE_LABEL,
 ]
 DEFAULT_TIME_RANGE = "Since Midnight"
@@ -58,6 +60,9 @@ SPECIFIC_MONTH_MONTH_KEY = "specific_month_month"
 
 # Shared (cross-page) storage for the Specific Day picker.
 SPECIFIC_DAY_KEY = "specific_day_date"
+
+# Shared (cross-page) storage for the Specific Year picker.
+SPECIFIC_YEAR_KEY = "specific_year"
 
 
 def _sticky_widget(widget, label, store_key, **kwargs):
@@ -88,6 +93,8 @@ def get_shared_time_range_selection(label="Select Time Range:", df=None):
         _render_specific_month_pickers(df)
     elif selected == SPECIFIC_DAY_LABEL:
         _render_specific_day_picker()
+    elif selected == SPECIFIC_YEAR_LABEL:
+        _render_specific_year_picker(df)
 
     return selected
 
@@ -101,6 +108,17 @@ def _render_specific_day_picker():
     st.session_state.setdefault(SPECIFIC_DAY_KEY, today_local)
     _sticky_widget(st.date_input, "Day", SPECIFIC_DAY_KEY, max_value=today_local,
                    min_value=first_history_date())
+
+
+def _render_specific_year_picker(df):
+    """Year picker for Specific Year, shared across pages like the label itself."""
+    now_year = datetime.now(pytz.timezone('Europe/Brussels')).year
+    years = available_years(df) if df is not None and not df.empty else []
+    years = years or [now_year]
+    if st.session_state.get(SPECIFIC_YEAR_KEY, now_year) not in years:
+        st.session_state[SPECIFIC_YEAR_KEY] = years[-1]
+    st.session_state.setdefault(SPECIFIC_YEAR_KEY, now_year)
+    _sticky_widget(st.selectbox, "Year", SPECIFIC_YEAR_KEY, options=years)
 
 
 def _render_specific_month_pickers(df):
@@ -317,6 +335,9 @@ def _selected_bounds(window_label):
         day = st.session_state.get(SPECIFIC_DAY_KEY, now.date())
         start = tz.localize(datetime(day.year, day.month, day.day))
         return start, start + timedelta(days=1)
+    if window_label == SPECIFIC_YEAR_LABEL:
+        year = st.session_state.get(SPECIFIC_YEAR_KEY, now.year)
+        return tz.localize(datetime(year, 1, 1)), tz.localize(datetime(year + 1, 1, 1))
     return None
 
 
@@ -386,6 +407,11 @@ def filter_by_recency(df, window_label=None, hours=0, minutes=0, seconds=0,
         end_utc = end_local.astimezone(pytz.UTC)
         mask = (df['received_at'] >= start_utc) & (df['received_at'] < end_utc)
         return df.loc[mask].copy()
+
+    # 0d. Specific Year: the calendar year from the picker.
+    if window_label == SPECIFIC_YEAR_LABEL:
+        start, end = _selected_bounds(window_label)
+        return df.loc[(df['received_at'] >= start) & (df['received_at'] < end)].copy()
 
     # 1. Handle semantic window labels
     if window_label:
@@ -1197,6 +1223,10 @@ def resample_data(df, sum_cols=None, cumulative_cols=None):
 
     # Validate frequency to catch invalid aliases early.
     to_offset(resample_rate)
+
+    # Days and weeks run from Belgian midnight, not from UTC midnight
+    if resample_rate in ('1D', '7D'):
+        df.index = df.index.tz_convert('Europe/Brussels')
     
     # Resample numeric columns only, then reset index to keep 'received_at'
     # Default to mean for most variables (temp, humidity, etc.)
@@ -1204,6 +1234,9 @@ def resample_data(df, sum_cols=None, cumulative_cols=None):
     # which reduces the "offset" perceived in the graphs
     numbers = df.select_dtypes(include=['number'])
     resampled_df = numbers.resample(resample_rate).mean()
+    # The light "max" area shows peaks: highest value, also in hourly buckets
+    if 'light_intensity_max' in numbers.columns:
+        resampled_df['light_intensity_max'] = numbers['light_intensity_max'].resample(resample_rate).max()
 
     if resample_rate in ('1D', '7D'):
         # A mean of maxima (or of angles) says nothing over a day or week.
@@ -1241,6 +1274,7 @@ def resample_data(df, sum_cols=None, cumulative_cols=None):
         if col in resampled_df.columns:
             resampled_df.loc[resampled_df[col] < 1, col] = 0
 
+    resampled_df.index = resampled_df.index.tz_convert('UTC')
     return resampled_df.reset_index()
 
 

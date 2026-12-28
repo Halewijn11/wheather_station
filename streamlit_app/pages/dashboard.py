@@ -101,6 +101,17 @@ view_df = utils.data_for_selection(df, selected_label)
 filtered_df = utils.filter_by_recency(view_df, window_label=selected_label, mode=time_window_filtering_mode)
 utils.show_daily_only_note(filtered_df)
 
+# Ecowitt (Jan-May 2026) has no separate light maximum: there the half-hour value
+# is the maximum, so a day's max is its highest half-hour. Stored data unchanged.
+light_max_from_half_hours = False
+if {"light_intensity_avg", "light_intensity_max"} <= set(filtered_df.columns):
+    values = filtered_df["light_intensity_avg"]
+    if "light_intensity_avg_daymax" in filtered_df.columns:  # old days online: one row per day
+        values = filtered_df["light_intensity_avg_daymax"].fillna(values)
+    no_max = filtered_df["light_intensity_max"].isna() & values.notna()
+    filtered_df.loc[no_max, "light_intensity_max"] = values[no_max]
+    light_max_from_half_hours = bool(no_max.any())
+
 # 3. Apply the resolution defined in our config
 time_window_df = utils.resample_data(
     filtered_df,
@@ -283,7 +294,11 @@ else:
         st.caption(f"Energie vandaag: {energy_kwh:.2f} kWh/m² ")
 
     with col2:
-        show_light_toa = st.checkbox("Show TOA", value=st.session_state.get("light_show_toa", True), key="light_show_toa")
+        # Long periods are drawn per day: TOA at midnight is always 0, a flat line
+        if time_window_df["received_at"].diff().median() >= pd.Timedelta(hours=23):  # 23h: clock change
+            show_light_toa = False
+        else:
+            show_light_toa = st.checkbox("Show TOA", value=st.session_state.get("light_show_toa", True), key="light_show_toa")
 
         time_window_df = time_window_df.copy()
         time_window_df["toa_w_m2"] = utils.toa_irradiance_series(time_window_df["received_at"])
@@ -311,6 +326,9 @@ else:
         y_domain = [y_min - padding, y_max + padding] if pd.notna(y_min) else alt.Undefined
         if time_window_df[[light_avg_col, light_max_col]].isna().all().all():
             st.caption("Geen lichtmetingen in deze periode.")
+        if light_max_from_half_hours:
+            st.caption("Januari t/m mei 2026 (Ecowitt) heeft enkel halfuurwaarden: het maximum is daar "
+                       "de hoogste halfuurwaarde. Echte pieken kunnen hoger liggen.")
 
         color_scale = alt.Scale(domain=color_domain, range=color_range)
 

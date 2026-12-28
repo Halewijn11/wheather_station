@@ -83,7 +83,7 @@ st.info(f"Time since last measurement: **{last_measurement_string}**")
 # #--------------------- battery status -----------------------------
 col_icon, col_text, buffer = st.columns([2, 3, 20])
 #get the battery voltage from the last record
-battery_percentage = time_window_df['battery_percentage'].iloc[-1]
+battery_percentage = time_window_df['battery_percentage'].iloc[-1] if not time_window_df.empty else float('nan')
 img_filepath = utils.get_battery_icon_filepath(battery_percentage, asset_path + '/', flat = True)
 
 col1,col2, buffer = st.columns([7, 20,30])
