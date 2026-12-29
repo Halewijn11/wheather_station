@@ -63,7 +63,7 @@ info_page = st.Page(
 # )
 
 # --- NAVIGATION SETUP [WITHOUT SECTIONS] ---
-pg = st.navigation(pages=[today_page, dashboard_page, regen_page, zon_page, maandoverzicht_page, jaaroverzicht_page, overlay_page, status_page, info_page])
+pg = st.navigation(pages=[dashboard_page, today_page, regen_page, zon_page, maandoverzicht_page, jaaroverzicht_page, overlay_page, status_page, info_page])
 
 # --- RUN NAVIGATION ---
 pg.run()
