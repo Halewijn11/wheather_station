@@ -11,6 +11,7 @@ dashboard_page = st.Page(
     "pages/dashboard.py",
     title="Grafieken",
     icon=":material/bar_chart:",
+    default=True,
 )
 overlay_page = st.Page(
     "pages/overlay.py",
@@ -21,7 +22,6 @@ today_page = st.Page(
     "pages/today.py",
     title="Today",
     icon=":material/today:",
-    default=True,
 )
 regen_page = st.Page(
     "pages/regen.py",
