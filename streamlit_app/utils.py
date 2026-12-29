@@ -1400,34 +1400,53 @@ def sun_times_year(year, latitude=50.924503, longitude=4.112950):
     return pd.DataFrame(rows)
 
 
-def get_moonrise_moonset(latitude=50.924503, longitude=4.112950):
+# Geocentric elevation of the moon's centre at rise/set: parallax (+0.95) minus
+# refraction and the moon's radius.
+_MOON_HORIZON_DEG = 0.125
+
+
+def _moon_rise_set(observer, day):
+    """
+    (rise, set) on the Belgian calendar day `day`, None when it does not happen.
+    Own search on the elevation: astral 3.2's moonrise()/moonset() miss events
+    shortly after midnight.
+    """
+    tz = pytz.timezone('Europe/Brussels')
+    t, end = (tz.localize(datetime(d.year, d.month, d.day)).astimezone(pytz.UTC)
+              for d in (day, day + timedelta(days=1)))
+    height = astral_moon.elevation(observer, t) - _MOON_HORIZON_DEG
+    found = {}
+    while t < end:
+        next_t = min(t + timedelta(minutes=10), end)
+        next_height = astral_moon.elevation(observer, next_t) - _MOON_HORIZON_DEG
+        if (height > 0) != (next_height > 0):
+            when = t + (next_t - t) * (height / (height - next_height))
+            found.setdefault('rise' if next_height > 0 else 'set', when.astimezone(tz))
+        t, height = next_t, next_height
+    return found.get('rise'), found.get('set')
+
+
+def get_moonrise_moonset(latitude=50.924503, longitude=4.112950, day=None):
     """
     Moonrise/moonset for today at the given location, formatted as HH:MM.
     The moon doesn't rise or set on every calendar day (its rise/set drifts
-    ~50min later each day), so either can be None - returned as "--:--".
+    ~50min later each day): then the next one is given, as "morgen HH:MM".
     """
-    city = LocationInfo(
-        name="Affligem",
-        region="Belgium",
-        timezone="Europe/Brussels",
-        latitude=latitude,
-        longitude=longitude
+    day = day or datetime.now(pytz.timezone('Europe/Brussels')).date()  # server may run on UTC
+    return _moon_texts(latitude, longitude, day)
+
+
+@st.cache_data(max_entries=10)  # ~0.1 s to compute, same all day
+def _moon_texts(latitude, longitude, day):
+    observer = LocationInfo(name="Affligem", region="Belgium", timezone="Europe/Brussels",
+                            latitude=latitude, longitude=longitude).observer
+    today = _moon_rise_set(observer, day)
+    tomorrow = _moon_rise_set(observer, day + timedelta(days=1)) if None in today else (None, None)
+    return tuple(
+        now.strftime("%H:%M") if now is not None
+        else (f"morgen {later:%H:%M}" if later is not None else "--:--")
+        for now, later in zip(today, tomorrow)
     )
-
-    try:
-        moonrise = astral_moon.moonrise(city.observer, date=date.today(), tzinfo=city.timezone)
-    except ValueError:
-        moonrise = None
-
-    try:
-        moonset = astral_moon.moonset(city.observer, date=date.today(), tzinfo=city.timezone)
-    except ValueError:
-        moonset = None
-
-    moonrise_str = moonrise.strftime("%H:%M") if moonrise is not None else "--:--"
-    moonset_str = moonset.strftime("%H:%M") if moonset is not None else "--:--"
-
-    return moonrise_str, moonset_str
 
 
 def get_solar_noon(latitude=50.924503, longitude=4.112950):
